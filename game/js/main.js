@@ -1,4 +1,4 @@
-// Main game bootstrap, physics/resource loop, mode switching, and deterministic shot staging.
+// Main game bootstrap, physics/resource loop, pirate hazards, dilemmas, and 4 distinct shot presets.
 import * as THREE from '../vendor/three.module.min.js';
 import {
   createInitialState,
@@ -6,12 +6,20 @@ import {
   installUpgrade,
   recordDiscovery,
 } from './state.js';
+import { evaluateMedals } from './catalog.js';
+import {
+  DILEMMA_CATALOG,
+  findDilemmaForWorld,
+  resolveDilemmaChoice,
+  stepCorsairDrones,
+  triggerEmpJamOnDrones,
+} from './events.js';
 import { buildStarSystem, getWorldById, updateOrbits } from './starSystem.js';
 import { OrbitalSceneController } from './shipScene.js';
 import { RoverSceneController } from './roverScene.js';
 import { InputController } from './controls.js';
-import { HudController } from './hud.js';
 import { SpaceAudio } from './audio.js';
+import { HudController } from './hud.js';
 
 const params = new URLSearchParams(window.location.search);
 const initialSeed = Number(params.get('seed')) || 7;
@@ -22,7 +30,7 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDraw
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.12;
+renderer.toneMappingExposure = 1.15;
 
 let state = createInitialState(initialSeed);
 let system = buildStarSystem(initialSeed);
@@ -44,7 +52,10 @@ function triggerPulseScan() {
     state.toast = {
       badge: 'SEISMIC PING',
       title: uncollected.length > 0 ? `${uncollected.length} ACTIVE SIGNATURE(S)` : 'SURFACE SECTOR CLEAR',
-      detail: uncollected.length > 0 ? `Bearing toward ${uncollected[0].name}. Drive to the beam and press [E].` : 'All samples recovered. Press [L] to launch back to orbit.',
+      detail:
+        uncollected.length > 0
+          ? `Bearing toward ${uncollected[0].name}. Drive to the beam and press [E].`
+          : 'All samples recovered. Press [L] to launch back to orbit.',
       ttl: 3.4,
     };
     return;
@@ -56,26 +67,58 @@ function triggerPulseScan() {
   orbitalScene.spawnScanWave(state.ship.x, state.ship.z, caps.scanRange);
   audio.playScanPulse();
 
+  // EMP-jam any Corsair Pirate Raider Drones within harmonic scan reach
+  const jammed = triggerEmpJamOnDrones(system.drones, state.ship.x, state.ship.z, caps.empRange);
+  if (jammed.length > 0) {
+    state.dronesJammed += jammed.length;
+    audio.playEmpJam();
+    for (const d of jammed) {
+      recordDiscovery(
+        state,
+        {
+          id: `emp-${d.id}`,
+          title: `${d.name} EMP-Disabled`,
+          worldName: 'Helios-V Belt',
+          kind: 'hazard',
+          badge: 'CORSAIR RAIDER JAMMED',
+          desc: 'Harmonic pulse overloaded hostile pirate grapple arrays.',
+          effect: '+32u Salvaged Isotopes · +190 cr',
+          isotopes: 32,
+          credits: 190,
+        },
+        system,
+      );
+    }
+  }
+
   let newlyScanned = 0;
   for (const w of system.worlds) {
     const dist = Math.hypot(w.x - state.ship.x, w.z - state.ship.z);
     if (dist <= caps.scanRange + w.radius && !w.scanned) {
       w.scanned = true;
       newlyScanned += 1;
-      const added = recordDiscovery(state, {
-        ...w.orbitDiscovery,
-        worldName: w.name,
-        badge: w.kind === 'ark' ? 'RELIC MEGASTRUCTURE' : 'ORBITAL SURVEY COMPLETE',
-      });
-      if (added) audio.playDiscoveryChord(w.kind === 'ark');
+      const added = recordDiscovery(
+        state,
+        {
+          ...w.orbitDiscovery,
+          worldName: w.name,
+          badge: w.kind === 'ark' ? 'RELIC MEGASTRUCTURE' : 'ORBITAL SURVEY COMPLETE',
+        },
+        system,
+      );
+      if (added) audio.playDiscoveryChord(w.kind === 'ark' || w.kind === 'rift');
+      const dilemma = findDilemmaForWorld(state, w.id);
+      if (dilemma && !state.activeDilemma) {
+        state.activeDilemma = dilemma;
+      }
     }
   }
 
-  if (newlyScanned === 0) {
+  if (newlyScanned === 0 && jammed.length === 0) {
     state.toast = {
       badge: 'HARMONIC SCAN',
       title: 'NO NEW SIGNATURES IN RANGE',
-      detail: `Current scanner reach: ${(caps.scanRange / 25).toFixed(1)} AU. Fly closer to an uncharted world.`,
+      detail: `Scanner reach: ${(caps.scanRange / 25).toFixed(1)} AU. Fly closer to uncharted worlds or raiders.`,
       ttl: 2.6,
     };
   }
@@ -87,11 +130,16 @@ function getContextProximity() {
   const nearRelay = Math.hypot(relay.x - state.ship.x, relay.z - state.ship.z) <= 28;
   const nearArk = Math.hypot(ark.x - state.ship.x, ark.z - state.ship.z) <= 34;
 
+  let nearSpecialSite = null;
   let landableWorld = null;
   if (state.mode === 'orbit') {
     for (const w of system.worlds) {
+      const d = Math.hypot(w.x - state.ship.x, w.z - state.ship.z);
+      if ((w.kind === 'wreck' || w.kind === 'rift') && d <= w.radius + 26 && findDilemmaForWorld(state, w.id)) {
+        nearSpecialSite = w;
+      }
       if (!w.landable || !w.scanned) continue;
-      if (Math.hypot(w.x - state.ship.x, w.z - state.ship.z) <= w.radius + 20) {
+      if (d <= w.radius + 21) {
         landableWorld = w;
         break;
       }
@@ -103,14 +151,14 @@ function getContextProximity() {
     const w = getWorldById(system, state.rover.worldId);
     for (const site of w.surfaceSites) {
       if (site.collected) continue;
-      if (Math.hypot(site.x - state.rover.x, site.z - state.rover.z) <= 9.5) {
+      if (Math.hypot(site.x - state.rover.x, site.z - state.rover.z) <= 9.8) {
         nearestSite = site;
         break;
       }
     }
   }
 
-  return { nearRelay, nearArk, landableWorld, nearestSite };
+  return { nearRelay, nearArk, nearSpecialSite, landableWorld, nearestSite };
 }
 
 function toggleRoverMode() {
@@ -137,42 +185,59 @@ function toggleRoverMode() {
 function triggerInteract() {
   if (!state.started || state.ended) return;
   audio.unlock();
-  const { nearRelay, nearArk, nearestSite } = getContextProximity();
+  const { nearRelay, nearArk, nearSpecialSite, nearestSite } = getContextProximity();
 
   if (state.mode === 'rover' && nearestSite) {
     nearestSite.collected = true;
+    state.surfaceExtractions += 1;
+    const caps = getShipCapabilities(state);
     const world = getWorldById(system, state.rover.worldId);
-    recordDiscovery(state, {
-      id: nearestSite.id,
-      title: nearestSite.title,
-      worldName: world.name,
-      kind: nearestSite.kind,
-      badge: nearestSite.harmonic ? 'ARK HARMONIC DECODED' : 'SURFACE SAMPLE LOGGED',
-      desc: nearestSite.desc,
-      effect: nearestSite.effect,
-      isotopes: nearestSite.isotopes,
-      credits: nearestSite.credits,
-      fuelGain: nearestSite.fuelGain,
-      harmonic: nearestSite.harmonic,
-    });
-    audio.playDiscoveryChord(Boolean(nearestSite.harmonic));
+    const scaledIsotopes = Math.round((nearestSite.isotopes ?? 0) * caps.roverYieldScale);
+    recordDiscovery(
+      state,
+      {
+        id: nearestSite.id,
+        title: nearestSite.title,
+        worldName: world.name,
+        kind: nearestSite.kind,
+        badge: nearestSite.harmonic
+          ? 'ARK HARMONIC DECODED'
+          : nearestSite.artifactId
+            ? 'PRECURSOR ARTIFACT RECOVERED'
+            : 'SURFACE SAMPLE LOGGED',
+        desc: nearestSite.desc,
+        effect: nearestSite.effect,
+        isotopes: scaledIsotopes,
+        credits: nearestSite.credits,
+        fuelGain: nearestSite.fuelGain,
+        hullGain: nearestSite.hullGain,
+        harmonic: nearestSite.harmonic,
+        artifactId: nearestSite.artifactId,
+      },
+      system,
+    );
+    audio.playDiscoveryChord(Boolean(nearestSite.harmonic || nearestSite.artifactId));
     return;
   }
 
   if (state.mode === 'orbit' && nearArk) {
     if (state.harmonicsDecoded >= 3) {
-      recordDiscovery(state, {
-        id: 'ark-harmonized',
-        title: 'Perihelion Ark Harmonized',
-        worldName: 'The Perihelion Ark',
-        kind: 'relic',
-        badge: 'EXPEDITION COMPLETE',
-        desc: 'All three solar harmonics aligned the precursor ring.',
-        effect: '+800 cr · Helios-V Atlas Sealed',
-        credits: 800,
-      });
-      state.ended = true;
       state.outcome = 'victory';
+      state.ended = true;
+      recordDiscovery(
+        state,
+        {
+          id: 'ark-harmonized',
+          title: 'Perihelion Ark Harmonized',
+          worldName: 'The Perihelion Ark',
+          kind: 'relic',
+          badge: 'EXPEDITION COMPLETE',
+          desc: 'All three solar harmonics aligned the precursor ring.',
+          effect: '+900 cr · Helios-V Atlas Sealed',
+          credits: 900,
+        },
+        system,
+      );
       audio.playDiscoveryChord(true);
     } else {
       state.toast = {
@@ -185,10 +250,39 @@ function triggerInteract() {
     return;
   }
 
+  if (state.mode === 'orbit' && nearSpecialSite) {
+    const dilemma = findDilemmaForWorld(state, nearSpecialSite.id);
+    if (dilemma) {
+      state.activeDilemma = dilemma;
+      audio.playDockChime();
+      return;
+    }
+  }
+
   if (state.mode === 'orbit' && nearRelay) {
     refuelAndRepair();
     state.codexOpen = true;
   }
+}
+
+function handleDilemmaChoice(choiceIdx) {
+  if (!state.activeDilemma) return;
+  const caps = getShipCapabilities(state);
+  const chosen = resolveDilemmaChoice(state, state.activeDilemma, choiceIdx, caps, (s, entry) =>
+    recordDiscovery(s, entry, system),
+  );
+  if (chosen) {
+    evaluateMedals(state, system);
+    audio.playDiscoveryChord(Boolean(chosen.artifactId));
+  }
+}
+
+function cycleTargetWorld() {
+  if (state.mode !== 'orbit' || !state.started || state.codexOpen) return;
+  const idx = system.worlds.findIndex((w) => w.id === state.targetWorldId);
+  const next = system.worlds[(idx + 1) % system.worlds.length];
+  state.targetWorldId = next.id;
+  audio.playDockChime();
 }
 
 function refuelAndRepair() {
@@ -210,22 +304,31 @@ function resetExpedition() {
   system = buildStarSystem(initialSeed);
   orbitalScene = new OrbitalSceneController(system);
   roverScene = new RoverSceneController();
-  recordDiscovery(state, {
-    ...system.worlds[0].orbitDiscovery,
-    worldName: system.worlds[0].name,
-    badge: 'SYSTEM LINK ONLINE',
-  });
+  recordDiscovery(
+    state,
+    {
+      ...system.worlds[1].orbitDiscovery,
+      worldName: system.worlds[1].name,
+      badge: 'SYSTEM LINK ONLINE',
+    },
+    system,
+  );
 }
 
 const hud = new HudController({
   onLaunch: () => {
     audio.unlock();
     state.started = true;
-    recordDiscovery(state, {
-      ...system.worlds[0].orbitDiscovery,
-      worldName: system.worlds[0].name,
-      badge: 'EXPEDITION LAUNCHED',
-    });
+    const relay = getWorldById(system, 'cinder-relay');
+    recordDiscovery(
+      state,
+      {
+        ...relay.orbitDiscovery,
+        worldName: relay.name,
+        badge: 'EXPEDITION LAUNCHED',
+      },
+      system,
+    );
     audio.playDockChime();
   },
   onScan: triggerPulseScan,
@@ -241,10 +344,11 @@ const hud = new HudController({
   },
   onRefuel: refuelAndRepair,
   onInstallUpgrade: (upgradeId) => {
-    if (installUpgrade(state, upgradeId)) {
+    if (installUpgrade(state, upgradeId, system)) {
       audio.playDiscoveryChord(true);
     }
   },
+  onDilemmaChoice: handleDilemmaChoice,
   onRestart: resetExpedition,
 });
 
@@ -261,6 +365,8 @@ const input = new InputController(canvas, {
     state.audioEnabled = !state.audioEnabled;
     audio.setEnabled(state.audioEnabled);
   },
+  onDilemmaChoice: handleDilemmaChoice,
+  onCycleTarget: cycleTargetWorld,
   onCameraDrag: (dx, dy) => {
     if (state.mode === 'orbit') {
       orbitalScene.camYaw -= dx * 0.0065;
@@ -272,7 +378,7 @@ const input = new InputController(canvas, {
   },
   onCameraZoom: (deltaY) => {
     if (state.mode === 'orbit') {
-      orbitalScene.camDistance = THREE.MathUtils.clamp(orbitalScene.camDistance + deltaY * 0.04, 18, 130);
+      orbitalScene.camDistance = THREE.MathUtils.clamp(orbitalScene.camDistance + deltaY * 0.04, 18, 136);
     } else {
       roverScene.camDistance = THREE.MathUtils.clamp(roverScene.camDistance + deltaY * 0.02, 10, 32);
     }
@@ -325,7 +431,7 @@ function stepSimulation(dt) {
       const accel = (axes.boost ? caps.thrustPower * 1.48 : caps.thrustPower) * (axes.forward > 0 ? 1 : -0.58);
       ship.vx += -Math.sin(ship.heading) * accel * dt;
       ship.vz += -Math.cos(ship.heading) * accel * dt;
-      const burnRate = (axes.boost ? 3.9 : 2.1) * caps.fuelBurnScale;
+      const burnRate = (axes.boost ? 3.8 : 2.0) * caps.fuelBurnScale;
       state.fuel = Math.max(0, state.fuel - burnRate * dt);
 
       thrustSoundTimer -= dt;
@@ -335,7 +441,6 @@ function stepSimulation(dt) {
       }
     }
 
-    // Gentle orbital drag so flight feels responsive yet drifty
     const drag = Math.pow(0.86, dt);
     ship.vx *= drag;
     ship.vz *= drag;
@@ -349,50 +454,63 @@ function stepSimulation(dt) {
     ship.x += ship.vx * dt;
     ship.z += ship.vz * dt;
 
-    // Boundary tether at outer verge
     const radial = Math.hypot(ship.x, ship.z);
-    if (radial > 390) {
-      ship.x = (ship.x / radial) * 390;
-      ship.z = (ship.z / radial) * 390;
+    if (radial > 410) {
+      ship.x = (ship.x / radial) * 410;
+      ship.z = (ship.z / radial) * 410;
     }
 
-    // Inner Helios-V corona heat hazard
+    // Inner Helios-V corona heat & Corsair Pirate Drone hazards
+    const droneStatus = stepCorsairDrones(system.drones, state, dt, caps);
+    if (droneStatus.tookHit) {
+      audio.playHazardAlert();
+    }
+
     if (radial < 44 && !caps.heatImmune) {
-      state.hull = Math.max(0, state.hull - 9.5 * dt);
+      state.hull = Math.max(0, state.hull - 9.0 * dt);
+      state.hazardAlert = {
+        title: '⚠ SOLAR CORONA HEAT SURGE',
+        detail: 'Hull melting! Mount Corona Thermal Weave at Cinder Relay.',
+      };
       if (state.hull <= 0) {
         state.ended = true;
         state.outcome = 'hull';
       }
+    } else if (droneStatus.nearestThreat) {
+      state.hazardAlert = {
+        title: `⚠ ${droneStatus.nearestThreat.name.toUpperCase()} LOCKED`,
+        detail: 'Hostile pirate drone inbound! Pulse [SPACE] to EMP-jam & salvage.',
+      };
+    } else {
+      state.hazardAlert = null;
     }
 
-    // Collect drifting fuel caches
+    // Drifting fuel caches
     for (const cache of system.fuelCaches) {
       if (cache.collected) continue;
-      if (Math.hypot(cache.x - ship.x, cache.z - ship.z) < 7.5) {
+      if (Math.hypot(cache.x - ship.x, cache.z - ship.z) < 8.0) {
         cache.collected = true;
         state.fuel = Math.min(caps.maxFuel, state.fuel + cache.amount);
-        state.credits += 45;
+        state.credits += 50;
         audio.playDockChime();
         state.toast = {
-          badge: 'DRIFTING FUEL CACHE',
-          title: `+${cache.amount}% PROPELLANT RECOVERED`,
-          detail: 'Solar collector canister siphoned into main drive tanks.',
+          badge: 'DRIFTING FUEL RELAY',
+          title: `+${cache.amount}% PROPELLANT SIPHONED`,
+          detail: 'Cryo-collector buoy transferred reserves into main tanks.',
           ttl: 2.8,
         };
       }
     }
 
-    // Check stranded state
     if (state.fuel <= 0 && speed < 0.8 && !getContextProximity().nearRelay) {
       state.ended = true;
       state.outcome = 'stranded';
     }
   } else {
-    // Surface rover driving physics
     const r = state.rover;
     r.pulseCooldown = Math.max(0, r.pulseCooldown - dt);
     r.heading += axes.turn * 1.9 * dt * (r.speed >= -0.2 ? 1 : -1);
-    const targetSpeed = axes.forward * (axes.boost ? 20 : 14);
+    const targetSpeed = axes.forward * (axes.boost ? 20 : 14) * caps.roverSpeedScale;
     r.speed = THREE.MathUtils.lerp(r.speed, targetSpeed, dt * 4.5);
     r.x += -Math.sin(r.heading) * r.speed * dt;
     r.z += -Math.cos(r.heading) * r.speed * dt;
@@ -405,137 +523,300 @@ function stepSimulation(dt) {
   }
 }
 
+function seedProgressEntries(entries) {
+  for (const e of entries) {
+    state.elapsedSeconds = e.t;
+    recordDiscovery(state, e, system);
+  }
+  evaluateMedals(state, system);
+}
+
 function applyShotPreset(preset) {
   if (!preset) return;
   state.started = true;
-  state.elapsedSeconds = 246;
-  state.flareSecondsLeft = 474;
 
-  // Populate realistic mid-expedition progression
+  const relay = getWorldById(system, 'cinder-relay');
+  const solis = getWorldById(system, 'solis-crucible');
   const vespera = getWorldById(system, 'vespera');
+  const ochre = getWorldById(system, 'ochre-foundry');
+  const virelia = getWorldById(system, 'virelia-spires');
   const thalassa = getWorldById(system, 'thalassa-4');
   const kestrel = getWorldById(system, 'kestrel-ring');
+  const drifter = getWorldById(system, 'drifters-grave');
   const aurelia = getWorldById(system, 'aurelia-vault');
+  const boreal = getWorldById(system, 'boreal-spire');
+  const rift = getWorldById(system, 'null-choir-rift');
   const ark = getWorldById(system, 'perihelion-ark');
-  const relay = getWorldById(system, 'cinder-relay');
 
+  // Base early-expedition logs shared before branching to distinct progression points
   vespera.scanned = true;
   vespera.surfaceSites[0].collected = true;
+  ochre.scanned = true;
   thalassa.scanned = true;
   thalassa.surfaceSites[0].collected = true;
   kestrel.scanned = true;
+  virelia.scanned = true;
+  state.surfaceExtractions = 2;
 
-  state.elapsedSeconds = 12;
-  recordDiscovery(state, { ...relay.orbitDiscovery, worldName: relay.name });
-  state.elapsedSeconds = 78;
-  recordDiscovery(state, { ...vespera.orbitDiscovery, worldName: vespera.name });
-  state.elapsedSeconds = 125;
-  recordDiscovery(state, {
-    id: vespera.surfaceSites[0].id,
-    title: vespera.surfaceSites[0].title,
-    worldName: vespera.name,
-    kind: 'relic',
-    desc: vespera.surfaceSites[0].desc,
-    effect: vespera.surfaceSites[0].effect,
-    isotopes: 45,
-    credits: 240,
-    harmonic: true,
-  });
-  state.elapsedSeconds = 204;
-  recordDiscovery(state, { ...thalassa.orbitDiscovery, worldName: thalassa.name });
-  state.elapsedSeconds = 246;
-  recordDiscovery(state, { ...kestrel.orbitDiscovery, worldName: kestrel.name });
-  state.upgrades.add('deep-dish');
-  state.upgrades.add('cryo-injectors');
-  state.fuel = 82;
-  state.hull = 94;
-  state.isotopes = 148;
-  state.credits = 1380;
-  state.toast = null;
+  seedProgressEntries([
+    { t: 14, ...relay.orbitDiscovery, worldName: relay.name },
+    { t: 62, ...vespera.orbitDiscovery, worldName: vespera.name },
+    { t: 108, ...vespera.surfaceSites[0], worldName: vespera.name },
+    { t: 148, ...ochre.orbitDiscovery, worldName: ochre.name },
+    { t: 185, ...virelia.orbitDiscovery, worldName: virelia.name },
+    { t: 212, ...thalassa.orbitDiscovery, worldName: thalassa.name },
+    { t: 238, ...thalassa.surfaceSites[0], worldName: thalassa.name },
+    { t: 256, ...kestrel.orbitDiscovery, worldName: kestrel.name },
+  ]);
 
   if (preset === 'flight') {
-    // Dramatic cover shot: ship banking toward Kestrel Ring with golden rings & Helios-V visible
+    // COVER SHOT: Epic banking flight past Kestrel Ring, Virelia Spires, Drifter's Grave & Corsair Raider!
+    state.upgrades.add('deep-dish');
+    state.upgrades.add('cryo-injectors');
+    state.artifacts.add('art-resonant-lens');
+    state.artifacts.add('art-tidal-cipher');
+    state.artifacts.add('art-spore-prism');
+    state.dronesJammed = 1;
+    evaluateMedals(state, system);
+
+    state.fuel = 86;
+    state.hull = 92;
+    state.isotopes = 186;
+    state.credits = 2140;
+    state.flareSecondsLeft = 522; // 08:42
+    state.toast = null;
+
     kestrel.orbitAngle = 0.88;
     kestrel.x = Math.cos(kestrel.orbitAngle) * kestrel.orbitRadius;
     kestrel.z = Math.sin(kestrel.orbitAngle) * kestrel.orbitRadius;
-    vespera.orbitAngle = 0.72;
-    vespera.x = Math.cos(vespera.orbitAngle) * vespera.orbitRadius;
-    vespera.z = Math.sin(vespera.orbitAngle) * vespera.orbitRadius;
+
+    virelia.orbitAngle = 0.58;
+    virelia.x = Math.cos(virelia.orbitAngle) * virelia.orbitRadius;
+    virelia.z = Math.sin(virelia.orbitAngle) * virelia.orbitRadius;
+
+    drifter.orbitAngle = 1.05;
+    drifter.x = Math.cos(drifter.orbitAngle) * drifter.orbitRadius;
+    drifter.z = Math.sin(drifter.orbitAngle) * drifter.orbitRadius;
 
     state.targetWorldId = 'kestrel-ring';
-    state.ship.x = kestrel.x - 52;
-    state.ship.z = kestrel.z - 32;
+    state.ship.x = kestrel.x - 48;
+    state.ship.z = kestrel.z - 34;
     state.ship.heading = Math.atan2(-(kestrel.x - state.ship.x), -(kestrel.z - state.ship.z));
-    state.ship.bank = 0.22;
-    state.ship.vx = 14.2;
-    state.ship.vz = 9.4;
+    state.ship.bank = 0.24;
+    state.ship.vx = 16.4;
+    state.ship.vz = 10.8;
     state.ship.thrusting = true;
     state.ship.boosting = true;
+
+    // Place a Corsair Pirate Drone & a cyan Fuel Relay Buoy cleanly inside the open left-mid frame
+    const fwdX = -Math.sin(state.ship.heading);
+    const fwdZ = -Math.cos(state.ship.heading);
+    const rightX = -fwdZ;
+    const rightZ = fwdX;
+    system.drones[1].x = state.ship.x + fwdX * 14 - rightX * 12;
+    system.drones[1].z = state.ship.z + fwdZ * 14 - rightZ * 12;
+    system.drones[1].heading = Math.atan2(-(state.ship.x - system.drones[1].x), -(state.ship.z - system.drones[1].z));
+    system.drones[1].alerting = true;
+
+    system.fuelCaches[0].collected = false;
+    system.fuelCaches[0].x = state.ship.x + fwdX * 22 - rightX * 4;
+    system.fuelCaches[0].z = state.ship.z + fwdZ * 22 - rightZ * 4;
+
+    state.hazardAlert = {
+      title: '⚠ CORSAIR VIPER-2 INTERCEPT',
+      detail: 'Pirate salvage drone flanking portside — pulse [SPACE] to EMP-jam!',
+    };
+
     orbitalScene.seedTrailBehindShip(state.ship);
-    orbitalScene.camYaw = state.ship.heading + 0.34;
-    orbitalScene.camPitch = 0.24;
-    orbitalScene.camDistance = 24;
+    orbitalScene.camYaw = state.ship.heading + 0.32;
+    orbitalScene.camPitch = 0.22;
+    orbitalScene.camDistance = 24.5;
   } else if (preset === 'scan') {
-    // Active 3D harmonic scan wave sweeping across Aurelia Vault & The Perihelion Ark
-    aurelia.scanned = true;
+    // SHOT 2: Harmonic EMP Scan + Relativistic Null Choir Rift + Derelict Wreck + Live Distress Dilemma!
+    solis.scanned = true;
+    drifter.scanned = true;
+    rift.scanned = true;
     ark.scanned = true;
-    aurelia.orbitAngle = 1.05;
-    aurelia.x = Math.cos(aurelia.orbitAngle) * aurelia.orbitRadius;
-    aurelia.z = Math.sin(aurelia.orbitAngle) * aurelia.orbitRadius;
+    state.dronesJammed = 2;
+    state.dilemmasResolved = 1;
+    state.upgrades.add('deep-dish');
+    state.upgrades.add('cryo-injectors');
+    state.upgrades.add('aegis-emp');
+    state.artifacts.add('art-resonant-lens');
+    state.artifacts.add('art-tidal-cipher');
+    state.artifacts.add('art-solarite-core');
+    state.artifacts.add('art-spore-prism');
+
+    seedProgressEntries([
+      { t: 295, ...solis.orbitDiscovery, worldName: solis.name },
+      { t: 336, ...drifter.orbitDiscovery, worldName: drifter.name },
+      { t: 372, ...rift.orbitDiscovery, worldName: rift.name },
+      {
+        t: 398,
+        id: 'emp-corsair-2',
+        title: 'Corsair Viper-2 EMP-Disabled',
+        worldName: "Drifter's Grave",
+        kind: 'hazard',
+        desc: 'Harmonic counterpulse disabled raider grapple beams.',
+        effect: '+32u Salvaged Ore · +190 cr',
+      },
+    ]);
+
+    state.fuel = 64;
+    state.hull = 79;
+    state.isotopes = 252;
+    state.credits = 3480;
+    state.flareSecondsLeft = 368; // 06:08
+    state.toast = null;
+
+    drifter.orbitAngle = 1.04;
+    drifter.x = Math.cos(drifter.orbitAngle) * drifter.orbitRadius;
+    drifter.z = Math.sin(drifter.orbitAngle) * drifter.orbitRadius;
+
+    rift.orbitAngle = 1.13;
+    rift.x = Math.cos(rift.orbitAngle) * rift.orbitRadius;
+    rift.z = Math.sin(rift.orbitAngle) * rift.orbitRadius;
+
     ark.orbitAngle = 1.24;
     ark.x = Math.cos(ark.orbitAngle) * ark.orbitRadius;
     ark.z = Math.sin(ark.orbitAngle) * ark.orbitRadius;
 
-    state.targetWorldId = 'perihelion-ark';
-    state.ship.x = aurelia.x - 16;
-    state.ship.z = aurelia.z + 18;
-    state.ship.heading = Math.atan2(-(ark.x - state.ship.x), -(ark.z - state.ship.z));
+    state.targetWorldId = 'null-choir-rift';
+    state.ship.x = drifter.x - 8;
+    state.ship.z = drifter.z + 20;
+    state.ship.heading = Math.atan2(-(rift.x - state.ship.x), -(rift.z - state.ship.z));
     state.ship.thrusting = true;
-    state.ship.vx = 8.4;
-    state.ship.vz = 6.2;
+    state.ship.vx = 9.2;
+    state.ship.vz = 7.1;
+
+    // Frame Null Choir Rift cleanly on the left and Perihelion Ark on the right, with EMP-stunned raider in mid-frame
+    const sFwdX = -Math.sin(state.ship.heading);
+    const sFwdZ = -Math.cos(state.ship.heading);
+    const sRightX = -sFwdZ;
+    const sRightZ = sFwdX;
+    rift.x = state.ship.x + sFwdX * 48 - sRightX * 32;
+    rift.z = state.ship.z + sFwdZ * 48 - sRightZ * 32;
+    ark.x = state.ship.x + sFwdX * 56 + sRightX * 36;
+    ark.z = state.ship.z + sFwdZ * 56 + sRightZ * 36;
+
+    system.drones[2].x = state.ship.x + sFwdX * 11 + sRightX * 13;
+    system.drones[2].z = state.ship.z + sFwdZ * 11 + sRightZ * 13;
+    system.drones[2].stunTimer = 14;
+
     orbitalScene.seedTrailBehindShip(state.ship);
-    orbitalScene.spawnScanWave(state.ship.x, state.ship.z, 78);
-    orbitalScene.scanPulses[0].radius = 38;
-    orbitalScene.camYaw = state.ship.heading + 0.32;
-    orbitalScene.camPitch = 0.38;
-    orbitalScene.camDistance = 40;
-    state.toast = {
-      badge: 'ANOMALY DECODED · OUTER VERGE',
-      title: 'THE PERIHELION ARK SIGHTED',
-      detail: 'Harmonic pulse locked onto precursor astrolabe ring (+420 cr).',
-      ttl: 99,
-    };
+    orbitalScene.spawnScanWave(state.ship.x, state.ship.z, 86);
+    orbitalScene.scanPulses[0].radius = 44;
+    orbitalScene.camYaw = state.ship.heading + 0.08;
+    orbitalScene.camPitch = 0.28;
+    orbitalScene.camDistance = 36;
+
+    // Display sleek interactive Distress Signal Dilemma card
+    state.activeDilemma = DILEMMA_CATALOG[0];
   } else if (preset === 'rover') {
-    // 3D surface rover expedition on Aurelia Vault driving toward glowing Phase Monolith
+    // SHOT 3: SRV-4 Rover Expedition on lush bioluminescent Virelia Spires under Aurora & Ringed Giant!
+    solis.scanned = true;
+    drifter.scanned = true;
+    aurelia.scanned = true;
+    boreal.scanned = true;
+    state.surfaceExtractions = 4;
+    state.dronesJammed = 2;
+    state.dilemmasResolved = 2;
+    state.upgrades.add('deep-dish');
+    state.upgrades.add('cryo-injectors');
+    state.upgrades.add('seismic-bore');
+    state.upgrades.add('thermal-weave');
+    state.artifacts.add('art-resonant-lens');
+    state.artifacts.add('art-tidal-cipher');
+    state.artifacts.add('art-phase-compass');
+    state.artifacts.add('art-solarite-core');
+    state.artifacts.add('art-black-box');
+
+    seedProgressEntries([
+      { t: 310, ...solis.surfaceSites[0], worldName: solis.name },
+      { t: 365, ...aurelia.orbitDiscovery, worldName: aurelia.name },
+      { t: 412, ...aurelia.surfaceSites[0], worldName: aurelia.name },
+      { t: 468, ...boreal.orbitDiscovery, worldName: boreal.name },
+    ]);
+
+    state.fuel = 58;
+    state.hull = 88;
+    state.isotopes = 324;
+    state.credits = 4290;
+    state.flareSecondsLeft = 286; // 04:46
+
     state.mode = 'rover';
-    state.rover.worldId = 'aurelia-vault';
-    state.rover.x = -4;
-    state.rover.z = -5;
-    state.rover.heading = -0.18;
-    state.rover.speed = 11.4;
-    roverScene.loadWorld(aurelia);
+    state.rover.worldId = 'virelia-spires';
+    state.rover.x = -9;
+    state.rover.z = 1;
+    state.rover.heading = 0.16;
+    state.rover.speed = 13.8;
+    roverScene.loadWorld(virelia);
     roverScene.spawnSeismicRing(state.rover.x, state.rover.z);
-    roverScene.seismicRings[0].radius = 16;
-    roverScene.camYaw = 0.24;
-    roverScene.camPitch = 0.17;
-    roverScene.camDistance = 14.5;
+    roverScene.seismicRings[0].radius = 19;
+    roverScene.camYaw = -0.2;
+    roverScene.camPitch = 0.2;
+    roverScene.camDistance = 16.0;
     state.toast = {
-      badge: 'SRV-4 SURFACE EXPEDITION',
-      title: 'APPROACHING PHASE MONOLITH',
-      detail: 'Third Harmonic resonance detected 18m ahead — drive in and press [E].',
+      badge: 'SRV-4 EXPEDITION · VIRELIA SPIRES',
+      title: 'LUMINOUS CANOPY ARCH LOCATED',
+      detail: 'Spore-Matrix Prism Artifact 16m ahead — drive into precursor arch & press [E].',
       ttl: 99,
     };
   } else if (preset === 'codex') {
-    // Ship docked at Cinder Relay with Atlas Codex & Upgrade Bay open
+    // SHOT 4: Full 3-Column Atlas Codex, 8-Upgrade Refit Bay, 8-Artifact Vault & 10-Medal Rack at Cinder Relay!
+    solis.scanned = true;
+    solis.surfaceSites[0].collected = true;
+    virelia.surfaceSites[0].collected = true;
+    drifter.scanned = true;
+    aurelia.scanned = true;
+    aurelia.surfaceSites[0].collected = true;
+    boreal.scanned = true;
+    boreal.surfaceSites[0].collected = true;
+    rift.scanned = true;
+    ark.scanned = true;
+    state.surfaceExtractions = 6;
+    state.dronesJammed = 3;
+    state.dilemmasResolved = 3;
+
+    state.upgrades.add('deep-dish');
+    state.upgrades.add('cryo-injectors');
+    state.upgrades.add('thermal-weave');
+    state.upgrades.add('aegis-emp');
+    state.upgrades.add('seismic-bore');
+
+    state.artifacts.add('art-resonant-lens');
+    state.artifacts.add('art-tidal-cipher');
+    state.artifacts.add('art-phase-compass');
+    state.artifacts.add('art-solarite-core');
+    state.artifacts.add('art-spore-prism');
+    state.artifacts.add('art-black-box');
+    state.artifacts.add('art-cryo-stasis');
+
+    seedProgressEntries([
+      { t: 295, ...solis.surfaceSites[0], worldName: solis.name },
+      { t: 350, ...virelia.surfaceSites[0], worldName: virelia.name },
+      { t: 410, ...aurelia.surfaceSites[0], worldName: aurelia.name },
+      { t: 470, ...boreal.surfaceSites[0], worldName: boreal.name },
+      { t: 520, ...rift.orbitDiscovery, worldName: rift.name },
+      { t: 560, ...ark.orbitDiscovery, worldName: ark.name },
+    ]);
+
+    state.fuel = 140;
+    state.hull = 150;
+    state.isotopes = 390;
+    state.credits = 5120;
+    state.flareSecondsLeft = 200; // 03:20
+    state.toast = null;
+
     state.targetWorldId = 'cinder-relay';
-    state.ship.x = relay.x + 12;
+    state.ship.x = relay.x + 11;
     state.ship.z = relay.z + 8;
     state.ship.heading = 0.8;
     state.codexOpen = true;
     orbitalScene.seedTrailBehindShip(state.ship);
     orbitalScene.camYaw = 0.9;
-    orbitalScene.camPitch = 0.4;
-    orbitalScene.camDistance = 28;
+    orbitalScene.camPitch = 0.36;
+    orbitalScene.camDistance = 26;
   }
 }
 

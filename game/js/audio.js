@@ -1,4 +1,4 @@
-// Procedural Web Audio API synthesizer for thrust, sonar scans, discoveries, and rover feedback.
+// Procedural Web Audio API synthesizer for thrust, sonar scans, discoveries, pirate alerts, and medals.
 
 export class SpaceAudio {
   constructor() {
@@ -36,7 +36,7 @@ export class SpaceAudio {
     const gain = this.ctx.createGain();
     osc.type = 'sine';
     osc.frequency.setValueAtTime(340, now);
-    osc.frequency.exponentialRampToValueAtTime(980, now + 0.32);
+    osc.frequency.exponentialRampToValueAtTime(1020, now + 0.32);
     osc.frequency.exponentialRampToValueAtTime(520, now + 0.72);
     gain.gain.setValueAtTime(0.001, now);
     gain.gain.linearRampToValueAtTime(0.28, now + 0.05);
@@ -55,7 +55,7 @@ export class SpaceAudio {
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
       osc.type = idx % 2 === 0 ? 'triangle' : 'sine';
-      const t0 = now + idx * 0.075;
+      const t0 = now + idx * 0.07;
       osc.frequency.setValueAtTime(freq, t0);
       gain.gain.setValueAtTime(0.001, t0);
       gain.gain.linearRampToValueAtTime(0.2, t0 + 0.04);
@@ -65,6 +65,41 @@ export class SpaceAudio {
       osc.start(t0);
       osc.stop(t0 + 0.9);
     });
+  }
+
+  playHazardAlert() {
+    if (!this.enabled || !this.ctx || !this.master) return;
+    const now = this.ctx.currentTime;
+    [520, 380].forEach((freq, i) => {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      const t0 = now + i * 0.14;
+      osc.frequency.setValueAtTime(freq, t0);
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(0.14, t0 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.12);
+      osc.connect(gain);
+      gain.connect(this.master);
+      osc.start(t0);
+      osc.stop(t0 + 0.13);
+    });
+  }
+
+  playEmpJam() {
+    if (!this.enabled || !this.ctx || !this.master) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(1180, now);
+    osc.frequency.exponentialRampToValueAtTime(140, now + 0.45);
+    gain.gain.setValueAtTime(0.24, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+    osc.connect(gain);
+    gain.connect(this.master);
+    osc.start(now);
+    osc.stop(now + 0.5);
   }
 
   playThrustTick(boost = false) {

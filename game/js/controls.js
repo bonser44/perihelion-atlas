@@ -1,4 +1,4 @@
-// Unified keyboard and mouse input controller for orbital flight and rover driving.
+// Unified keyboard and mouse input controller for orbital flight, rover driving, and dilemma choices.
 
 export class InputController {
   constructor(canvas, callbacks) {
@@ -23,6 +23,9 @@ export class InputController {
       this.callbacks.onUserGesture?.();
 
       if (e.repeat) return;
+      if (code === 'Digit1') this.callbacks.onDilemmaChoice?.(0);
+      if (code === 'Digit2') this.callbacks.onDilemmaChoice?.(1);
+      if (code === 'Digit3') this.callbacks.onDilemmaChoice?.(2);
       if (code === 'Space') this.callbacks.onScan?.();
       if (code === 'KeyL' || code === 'Tab') {
         e.preventDefault();
@@ -30,6 +33,7 @@ export class InputController {
       }
       if (code === 'KeyE') this.callbacks.onInteract?.();
       if (code === 'KeyC') this.callbacks.onToggleCodex?.();
+      if (code === 'KeyT') this.callbacks.onCycleTarget?.();
       if (code === 'KeyM') this.callbacks.onToggleAudio?.();
     });
 
@@ -81,9 +85,11 @@ export class InputController {
   }
 
   getFlightAxes() {
-    const forward = (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
+    const forward =
+      (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
       (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
-    const turn = (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0) -
+    const turn =
+      (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0) -
       (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0);
     const boost = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
     return { forward, turn, boost };

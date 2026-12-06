@@ -1,43 +1,52 @@
-// Three.js 3D orbital star system scene: Helios-V star, 8 charted worlds,
-// procedural ISV Solstice-9 frigate, thruster trails, harmonic scan waves, and course arc.
+// Three.js 3D orbital star system scene: Helios-V star, 12 distinct worlds/sites,
+// hero frigate ISV Solstice-9, Corsair pirate drones, Fresnel atmospheres, and harmonic scans.
 import * as THREE from '../vendor/three.module.min.js';
 import {
+  createAsteroidTexture,
+  createCloudLayerTexture,
   createGlowTexture,
   createNebulaBackdropTexture,
   createPlanetTexture,
   createRingTexture,
   createStarSurfaceTexture,
 } from './textures.js';
+import {
+  createAccretionDiskMaterial,
+  createAtmosphereRimMaterial,
+  createSolarCoronaMaterial,
+} from './shaders.js';
 import { getWorldById } from './starSystem.js';
 
 export class OrbitalSceneController {
   constructor(system) {
     this.system = system;
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.5, 2200);
+    this.camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.5, 2400);
 
-    // Camera orbit parameters (interactive drag & zoom)
     this.camYaw = 0.58;
-    this.camPitch = 0.52;
-    this.camDistance = 42;
+    this.camPitch = 0.5;
+    this.camDistance = 40;
 
     this.worldMeshes = new Map();
     this.pickables = [];
     this.asteroidMeshes = [];
     this.cacheMeshes = new Map();
+    this.droneMeshes = new Map();
     this.scanPulses = [];
     this.trailPoints = [];
+    this.animatedShaders = [];
 
     this._buildBackdrop();
     this._buildLightingAndStar();
     this._buildWorlds();
     this._buildAsteroidsAndCaches();
+    this._buildCorsairDrones();
     this._buildShip();
     this._buildCourseArc();
   }
 
   _buildBackdrop() {
-    const skyGeo = new THREE.SphereGeometry(1100, 32, 20);
+    const skyGeo = new THREE.SphereGeometry(1200, 36, 24);
     const skyMat = new THREE.MeshBasicMaterial({
       map: createNebulaBackdropTexture(29),
       side: THREE.BackSide,
@@ -45,12 +54,11 @@ export class OrbitalSceneController {
     });
     this.scene.add(new THREE.Mesh(skyGeo, skyMat));
 
-    // Crisp 3D parallax starfield
-    const count = 1800;
+    const count = 2400;
     const positions = new Float32Array(count * 3);
     const colors = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
-      const r = 460 + Math.random() * 520;
+      const r = 480 + Math.random() * 580;
       const theta = Math.random() * Math.PI * 2;
       const phi = Math.acos(2 * Math.random() - 1);
       positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
@@ -59,53 +67,74 @@ export class OrbitalSceneController {
 
       const tint = Math.random();
       if (tint < 0.25) {
-        colors[i * 3] = 1.0; colors[i * 3 + 1] = 0.84; colors[i * 3 + 2] = 0.62;
+        colors[i * 3] = 1.0; colors[i * 3 + 1] = 0.84; colors[i * 3 + 2] = 0.58;
       } else if (tint < 0.55) {
-        colors[i * 3] = 0.68; colors[i * 3 + 1] = 0.9; colors[i * 3 + 2] = 1.0;
+        colors[i * 3] = 0.64; colors[i * 3 + 1] = 0.92; colors[i * 3 + 2] = 1.0;
+      } else if (tint < 0.72) {
+        colors[i * 3] = 0.88; colors[i * 3 + 1] = 0.74; colors[i * 3 + 2] = 1.0;
       } else {
-        colors[i * 3] = 0.94; colors[i * 3 + 1] = 0.96; colors[i * 3 + 2] = 1.0;
+        colors[i * 3] = 0.96; colors[i * 3 + 1] = 0.98; colors[i * 3 + 2] = 1.0;
       }
     }
     const starGeo = new THREE.BufferGeometry();
     starGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     starGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    const starMat = new THREE.PointsMaterial({ size: 2.2, vertexColors: true, transparent: true, opacity: 0.9 });
+    const starMat = new THREE.PointsMaterial({ size: 2.3, vertexColors: true, transparent: true, opacity: 0.92 });
     this.scene.add(new THREE.Points(starGeo, starMat));
   }
 
   _buildLightingAndStar() {
-    this.scene.add(new THREE.AmbientLight('#4d6a96', 0.82));
-    this.scene.add(new THREE.HemisphereLight('#8cc8ff', '#2a1d14', 0.55));
+    this.scene.add(new THREE.AmbientLight('#5372a3', 0.86));
+    this.scene.add(new THREE.HemisphereLight('#94d2ff', '#2c1e16', 0.62));
 
-    const sunLight = new THREE.PointLight('#ffcf86', 4.6, 950, 0.22);
+    const sunLight = new THREE.PointLight('#ffd28e', 5.2, 1100, 0.2);
     sunLight.position.set(0, 10, 0);
     this.scene.add(sunLight);
 
-    const rimLight = new THREE.DirectionalLight('#60c8ff', 0.72);
-    rimLight.position.set(-180, 140, -160);
+    const rimLight = new THREE.DirectionalLight('#62ccff', 0.8);
+    rimLight.position.set(-200, 150, -180);
     this.scene.add(rimLight);
 
-    // Helios-V central star
     const starGroup = new THREE.Group();
     const starMat = new THREE.MeshBasicMaterial({ map: createStarSurfaceTexture(77) });
-    this.starMesh = new THREE.Mesh(new THREE.SphereGeometry(22, 40, 32), starMat);
+    this.starMesh = new THREE.Mesh(new THREE.SphereGeometry(22, 42, 32), starMat);
     starGroup.add(this.starMesh);
+
+    // Animated GLSL coronal flare billboard + soft additive halo
+    const coronaShader = createSolarCoronaMaterial();
+    this.animatedShaders.push(coronaShader);
+    this.coronaPlane = new THREE.Mesh(new THREE.PlaneGeometry(98, 98), coronaShader);
+    starGroup.add(this.coronaPlane);
 
     const coronaSprite = new THREE.Sprite(
       new THREE.SpriteMaterial({
-        map: createGlowTexture('rgba(255,250,210,1)', 'rgba(255,175,65,0.72)', 'rgba(255,95,28,0.08)'),
+        map: createGlowTexture('rgba(255,252,216,1)', 'rgba(255,172,62,0.75)', 'rgba(255,88,24,0.06)'),
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       }),
     );
-    coronaSprite.scale.set(112, 112, 1);
+    coronaSprite.scale.set(118, 118, 1);
     starGroup.add(coronaSprite);
     this.coronaSprite = coronaSprite;
 
-    // Perihelion solar danger boundary ring
+    // Solar prominence magnetic loops
+    const loopMat = new THREE.MeshBasicMaterial({
+      color: '#ff9638',
+      transparent: true,
+      opacity: 0.45,
+      blending: THREE.AdditiveBlending,
+    });
+    for (let i = 0; i < 3; i++) {
+      const arc = new THREE.Mesh(new THREE.TorusGeometry(9 + i * 2.5, 0.45, 8, 32, Math.PI), loopMat);
+      arc.position.set(Math.cos(i * 2.1) * 19, 0, Math.sin(i * 2.1) * 19);
+      arc.rotation.y = i * 2.1 + Math.PI / 2;
+      starGroup.add(arc);
+    }
+
+    // Inner corona solar heat danger boundary ring
     const dangerRing = new THREE.Mesh(
-      new THREE.RingGeometry(43.5, 44.3, 96),
-      new THREE.MeshBasicMaterial({ color: '#ff7a3c', side: THREE.DoubleSide, transparent: true, opacity: 0.35 }),
+      new THREE.RingGeometry(43.5, 44.5, 96),
+      new THREE.MeshBasicMaterial({ color: '#ff7034', side: THREE.DoubleSide, transparent: true, opacity: 0.42 }),
     );
     dangerRing.rotation.x = Math.PI / 2;
     starGroup.add(dangerRing);
@@ -115,16 +144,24 @@ export class OrbitalSceneController {
 
   _buildWorlds() {
     const ringTex = createRingTexture();
-    const glowTex = createGlowTexture('rgba(255,255,255,0.65)', 'rgba(100,220,255,0.22)', 'rgba(0,0,0,0)');
+    const cloudTex = createCloudLayerTexture(55);
+    const glowTex = createGlowTexture('rgba(255,255,255,0.68)', 'rgba(110,225,255,0.22)', 'rgba(0,0,0,0)');
 
     this.system.worlds.forEach((world, idx) => {
-      // Orbital guide ring
-      const orbitLineGeo = new THREE.RingGeometry(world.orbitRadius - 0.22, world.orbitRadius + 0.22, 128);
+      const orbitColor =
+        world.kind === 'ark'
+          ? '#f6be5c'
+          : world.kind === 'rift'
+            ? '#c96bff'
+            : world.kind === 'crucible'
+              ? '#ff7038'
+              : '#4a7ba8';
+      const orbitLineGeo = new THREE.RingGeometry(world.orbitRadius - 0.24, world.orbitRadius + 0.24, 144);
       const orbitLineMat = new THREE.MeshBasicMaterial({
-        color: world.kind === 'ark' ? '#f6be5c' : '#4a7ba8',
+        color: orbitColor,
         side: THREE.DoubleSide,
         transparent: true,
-        opacity: world.kind === 'ark' ? 0.34 : 0.2,
+        opacity: world.kind === 'ark' || world.kind === 'rift' ? 0.36 : 0.2,
       });
       const orbitLine = new THREE.Mesh(orbitLineGeo, orbitLineMat);
       orbitLine.rotation.x = Math.PI / 2;
@@ -138,34 +175,68 @@ export class OrbitalSceneController {
         this._populateDrydockMesh(group);
       } else if (world.kind === 'ark') {
         this._populateArkMesh(group);
+      } else if (world.kind === 'wreck') {
+        this._populateWreckMesh(group);
+      } else if (world.kind === 'rift') {
+        this._populateRiftMesh(group);
       } else {
-        const tex = createPlanetTexture(world.kind, world.palette, 100 + idx * 17);
+        const tex = createPlanetTexture(world.kind, world.palette, 100 + idx * 19);
+        const isHot = world.kind === 'volcanic' || world.kind === 'crucible';
         const body = new THREE.Mesh(
-          new THREE.SphereGeometry(world.radius, 40, 30),
+          new THREE.SphereGeometry(world.radius, 44, 32),
           new THREE.MeshStandardMaterial({
             map: tex,
-            roughness: world.kind === 'ocean' ? 0.32 : world.kind === 'crystal' ? 0.28 : 0.72,
-            metalness: world.kind === 'crystal' ? 0.35 : 0.08,
-            emissive: world.kind === 'volcanic' ? new THREE.Color('#5a1808') : new THREE.Color('#08101c'),
-            emissiveIntensity: world.kind === 'volcanic' ? 0.75 : 0.25,
+            roughness: world.kind === 'ocean' ? 0.28 : world.kind === 'crystal' ? 0.24 : 0.68,
+            metalness: world.kind === 'crystal' ? 0.38 : world.kind === 'crucible' ? 0.28 : 0.1,
+            emissive: isHot
+              ? new THREE.Color('#661c08')
+              : world.kind === 'biolum'
+                ? new THREE.Color('#0c4a3c')
+                : new THREE.Color('#091322'),
+            emissiveIntensity: isHot ? 0.85 : world.kind === 'biolum' ? 0.55 : 0.24,
           }),
         );
         body.userData = { worldId: world.id };
         group.add(body);
         this.pickables.push(body);
 
-        // Luminous atmosphere rim shell
+        // Rotating cloud deck for ocean / biolum / gas worlds
+        if (world.kind === 'ocean' || world.kind === 'biolum' || world.kind === 'gas') {
+          const clouds = new THREE.Mesh(
+            new THREE.SphereGeometry(world.radius * 1.028, 36, 24),
+            new THREE.MeshStandardMaterial({
+              map: cloudTex,
+              transparent: true,
+              opacity: world.kind === 'gas' ? 0.34 : 0.56,
+              depthWrite: false,
+            }),
+          );
+          group.add(clouds);
+          group.userData.clouds = clouds;
+        }
+
+        // Custom GLSL Fresnel Atmospheric Rim Glow
         const atmo = new THREE.Mesh(
-          new THREE.SphereGeometry(world.radius * 1.09, 32, 24),
-          new THREE.MeshBasicMaterial({
-            color: world.palette.atmosphere,
-            transparent: true,
-            opacity: 0.2,
-            side: THREE.BackSide,
-            blending: THREE.AdditiveBlending,
-          }),
+          new THREE.SphereGeometry(world.radius * 1.095, 36, 24),
+          createAtmosphereRimMaterial(world.palette.atmosphere, world.kind === 'biolum' || isHot ? 1.45 : 1.2),
         );
         group.add(atmo);
+
+        // Solis Crucible orbital thermal collector ring
+        if (world.kind === 'crucible') {
+          const collector = new THREE.Mesh(
+            new THREE.TorusGeometry(world.radius * 1.42, 0.24, 10, 48),
+            new THREE.MeshStandardMaterial({
+              color: '#f6be5c',
+              metalness: 0.85,
+              roughness: 0.2,
+              emissive: '#ff6a26',
+              emissiveIntensity: 0.65,
+            }),
+          );
+          collector.rotation.x = Math.PI * 0.46;
+          group.add(collector);
+        }
 
         // Planetary rings (Kestrel Ring)
         if (world.hasRings) {
@@ -184,7 +255,7 @@ export class OrbitalSceneController {
               map: ringTex,
               side: THREE.DoubleSide,
               transparent: true,
-              opacity: 0.92,
+              opacity: 0.94,
               depthWrite: false,
             }),
           );
@@ -194,31 +265,30 @@ export class OrbitalSceneController {
         }
       }
 
-      // Telemetry halo ring (lights up cyan when scanned, gold when targeted)
+      // Telemetry orbital halo ring
       const haloRing = new THREE.Mesh(
-        new THREE.RingGeometry(world.radius * 1.48, world.radius * 1.56, 64),
+        new THREE.RingGeometry(world.radius * 1.48, world.radius * 1.57, 64),
         new THREE.MeshBasicMaterial({
           color: world.scanned ? '#52f0e8' : '#f6be5c',
           side: THREE.DoubleSide,
           transparent: true,
-          opacity: world.scanned ? 0.55 : 0.22,
+          opacity: world.scanned ? 0.58 : 0.24,
         }),
       );
       haloRing.rotation.x = Math.PI / 2;
       group.add(haloRing);
 
-      // Subtle glow sprite for silhouette readability at distance
       const glow = new THREE.Sprite(
         new THREE.SpriteMaterial({
           map: glowTex,
           color: world.palette.atmosphere,
           transparent: true,
-          opacity: 0.42,
+          opacity: 0.45,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         }),
       );
-      glow.scale.set(world.radius * 3.8, world.radius * 3.8, 1);
+      glow.scale.set(world.radius * 4.0, world.radius * 4.0, 1);
       group.add(glow);
 
       this.scene.add(group);
@@ -227,220 +297,433 @@ export class OrbitalSceneController {
   }
 
   _populateDrydockMesh(group) {
-    const goldMat = new THREE.MeshStandardMaterial({ color: '#e2ad54', metalness: 0.72, roughness: 0.3 });
-    const hullMat = new THREE.MeshStandardMaterial({ color: '#9eb6d1', metalness: 0.55, roughness: 0.35 });
+    const goldMat = new THREE.MeshStandardMaterial({ color: '#e6b256', metalness: 0.78, roughness: 0.25 });
+    const hullMat = new THREE.MeshStandardMaterial({ color: '#a8c2de', metalness: 0.58, roughness: 0.32 });
     const beaconMat = new THREE.MeshBasicMaterial({ color: '#52f0e8' });
 
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(4.2, 0.65, 12, 36), hullMat);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(4.6, 0.62, 14, 42), hullMat);
     ring.rotation.x = Math.PI / 2;
     ring.userData = { worldId: 'cinder-relay' };
     group.add(ring);
     this.pickables.push(ring);
 
-    const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 1.35, 9.2, 12), goldMat);
+    const innerRing = new THREE.Mesh(new THREE.TorusGeometry(2.8, 0.24, 10, 32), goldMat);
+    innerRing.rotation.x = Math.PI / 2;
+    group.add(innerRing);
+
+    const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 1.4, 9.8, 12), goldMat);
     spire.userData = { worldId: 'cinder-relay' };
     group.add(spire);
     this.pickables.push(spire);
 
-    const beacon = new THREE.Mesh(new THREE.OctahedronGeometry(1.1), beaconMat);
-    beacon.position.y = 5.4;
+    const beacon = new THREE.Mesh(new THREE.OctahedronGeometry(1.15), beaconMat);
+    beacon.position.y = 5.6;
     group.add(beacon);
 
     for (let i = 0; i < 4; i++) {
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.35, 0.45), goldMat);
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(9.0, 0.36, 0.48), goldMat);
       arm.rotation.y = (i * Math.PI) / 4;
       group.add(arm);
+
+      const bayLight = new THREE.Mesh(new THREE.SphereGeometry(0.32, 8, 8), beaconMat);
+      const ang = (i * Math.PI) / 2;
+      bayLight.position.set(Math.cos(ang) * 4.6, 0.5, Math.sin(ang) * 4.6);
+      group.add(bayLight);
     }
+  }
+
+  _populateWreckMesh(group) {
+    // Drifter's Grave: Fractured derelict colony ring-ship with amber SOS strobes
+    const rustMat = new THREE.MeshStandardMaterial({ color: '#8d644c', metalness: 0.62, roughness: 0.55 });
+    const frameMat = new THREE.MeshStandardMaterial({ color: '#39475c', metalness: 0.7, roughness: 0.45 });
+    const sosMat = new THREE.MeshBasicMaterial({ color: '#ff8e3c' });
+
+    const brokenArc1 = new THREE.Mesh(new THREE.TorusGeometry(5.6, 0.82, 10, 28, Math.PI * 1.25), rustMat);
+    brokenArc1.rotation.x = Math.PI * 0.44;
+    brokenArc1.rotation.z = 0.3;
+    brokenArc1.userData = { worldId: 'drifters-grave' };
+    group.add(brokenArc1);
+    this.pickables.push(brokenArc1);
+
+    const brokenArc2 = new THREE.Mesh(new THREE.TorusGeometry(5.6, 0.65, 10, 18, Math.PI * 0.42), frameMat);
+    brokenArc2.rotation.x = Math.PI * 0.48;
+    brokenArc2.rotation.z = 4.2;
+    brokenArc2.position.set(1.2, 0.8, -0.9);
+    group.add(brokenArc2);
+
+    const coreHull = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.9, 9.6, 8), frameMat);
+    coreHull.rotation.z = 0.55;
+    coreHull.userData = { worldId: 'drifters-grave' };
+    group.add(coreHull);
+    this.pickables.push(coreHull);
+
+    // Blinking SOS distress beacon pods
+    const strobes = [];
+    for (const yOff of [-4.2, 4.4]) {
+      const pod = new THREE.Mesh(new THREE.SphereGeometry(0.65, 10, 10), sosMat.clone());
+      pod.position.set(yOff * -0.45, yOff * 0.82, 0.4);
+      group.add(pod);
+      strobes.push(pod);
+    }
+    group.userData.strobes = strobes;
+  }
+
+  _populateRiftMesh(group) {
+    // Null Choir Rift: Event-horizon sphere + relativistic GLSL accretion disk + polar jets
+    const horizon = new THREE.Mesh(
+      new THREE.SphereGeometry(4.2, 32, 24),
+      new THREE.MeshBasicMaterial({ color: '#04020a' }),
+    );
+    horizon.userData = { worldId: 'null-choir-rift' };
+    group.add(horizon);
+    this.pickables.push(horizon);
+
+    const photonRim = new THREE.Mesh(
+      new THREE.SphereGeometry(4.55, 32, 24),
+      createAtmosphereRimMaterial('#ff88dc', 1.85),
+    );
+    group.add(photonRim);
+
+    const diskMat = createAccretionDiskMaterial();
+    this.animatedShaders.push(diskMat);
+    const disk = new THREE.Mesh(new THREE.PlaneGeometry(28, 28), diskMat);
+    disk.rotation.x = Math.PI * 0.38;
+    disk.rotation.y = 0.25;
+    group.add(disk);
+
+    const jetMat = new THREE.MeshBasicMaterial({
+      color: '#c97cff',
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const jet = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 1.8, 24, 14, 1, true), jetMat);
+    jet.rotation.z = 0.22;
+    group.add(jet);
+    group.userData.riftDisk = disk;
   }
 
   _populateArkMesh(group) {
     const goldMat = new THREE.MeshStandardMaterial({
       color: '#f6be5c',
-      metalness: 0.82,
-      roughness: 0.22,
-      emissive: '#6e450a',
-      emissiveIntensity: 0.55,
+      metalness: 0.86,
+      roughness: 0.18,
+      emissive: '#784a0a',
+      emissiveIntensity: 0.62,
     });
     const coreMat = new THREE.MeshBasicMaterial({ color: '#52f0e8' });
 
-    const outerGimbal = new THREE.Mesh(new THREE.TorusGeometry(9.6, 0.75, 14, 48), goldMat);
+    const outerGimbal = new THREE.Mesh(new THREE.TorusGeometry(10.2, 0.78, 14, 52), goldMat);
     outerGimbal.userData = { worldId: 'perihelion-ark' };
     group.add(outerGimbal);
     this.pickables.push(outerGimbal);
 
-    const midGimbal = new THREE.Mesh(new THREE.TorusGeometry(6.8, 0.52, 12, 40), goldMat);
+    const midGimbal = new THREE.Mesh(new THREE.TorusGeometry(7.2, 0.54, 12, 42), goldMat);
     midGimbal.rotation.x = Math.PI / 2;
     group.add(midGimbal);
 
-    const innerGimbal = new THREE.Mesh(new THREE.TorusGeometry(4.2, 0.36, 10, 32), goldMat);
+    const innerGimbal = new THREE.Mesh(new THREE.TorusGeometry(4.4, 0.38, 10, 34), goldMat);
     innerGimbal.rotation.y = Math.PI / 3;
     group.add(innerGimbal);
 
-    const core = new THREE.Mesh(new THREE.OctahedronGeometry(2.3), coreMat);
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(2.5), coreMat);
     core.userData = { worldId: 'perihelion-ark' };
     group.add(core);
     this.pickables.push(core);
 
-    group.userData.gimbals = [outerGimbal, midGimbal, innerGimbal, core];
+    const coreShell = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(3.3, 1),
+      new THREE.MeshBasicMaterial({ color: '#52f0e8', wireframe: true, transparent: true, opacity: 0.45 }),
+    );
+    group.add(coreShell);
+
+    group.userData.gimbals = [outerGimbal, midGimbal, innerGimbal, core, coreShell];
   }
 
   _buildAsteroidsAndCaches() {
-    const rockGeo = new THREE.DodecahedronGeometry(1, 0);
-    const rockMat = new THREE.MeshStandardMaterial({ color: '#7b7068', roughness: 0.9, metalness: 0.12 });
+    const rockGeo = new THREE.DodecahedronGeometry(1, 1);
+    const plainMat = new THREE.MeshStandardMaterial({
+      map: createAsteroidTexture(false, 71),
+      roughness: 0.88,
+      metalness: 0.14,
+      flatShading: true,
+    });
+    const oreMat = new THREE.MeshStandardMaterial({
+      map: createAsteroidTexture(true, 93),
+      emissive: '#144d59',
+      emissiveIntensity: 0.55,
+      roughness: 0.72,
+      metalness: 0.3,
+      flatShading: true,
+    });
     for (const ast of this.system.asteroids) {
-      const m = new THREE.Mesh(rockGeo, rockMat);
+      const m = new THREE.Mesh(rockGeo, ast.hasOre ? oreMat : plainMat);
       m.position.set(ast.x, ast.y, ast.z);
-      m.scale.setScalar(ast.radius);
+      m.scale.set(ast.radius * 1.15, ast.radius * 0.82, ast.radius);
       this.scene.add(m);
       this.asteroidMeshes.push({ mesh: m, ast });
     }
 
-    const cacheGeo = new THREE.OctahedronGeometry(1.4, 0);
-    const cacheMat = new THREE.MeshStandardMaterial({
+    // Detailed fuel relay canister buoys
+    const tankGeo = new THREE.CylinderGeometry(0.68, 0.68, 2.2, 10);
+    const ringGeo = new THREE.TorusGeometry(1.35, 0.1, 8, 24);
+    const tankMat = new THREE.MeshStandardMaterial({
       color: '#52f0e8',
-      emissive: '#1e8a9c',
+      emissive: '#1a95ab',
       emissiveIntensity: 0.9,
-      metalness: 0.4,
+      metalness: 0.5,
       roughness: 0.2,
     });
+    const ringMat = new THREE.MeshBasicMaterial({ color: '#f6be5c' });
     for (const cache of this.system.fuelCaches) {
-      const m = new THREE.Mesh(cacheGeo, cacheMat);
-      m.position.set(cache.x, 0.6, cache.z);
-      this.scene.add(m);
-      this.cacheMeshes.set(cache.id, m);
+      const pod = new THREE.Group();
+      pod.add(new THREE.Mesh(tankGeo, tankMat));
+      const r = new THREE.Mesh(ringGeo, ringMat);
+      r.rotation.x = Math.PI / 2;
+      pod.add(r);
+      pod.position.set(cache.x, 0.6, cache.z);
+      this.scene.add(pod);
+      this.cacheMeshes.set(cache.id, pod);
+    }
+  }
+
+  _buildCorsairDrones() {
+    const bodyMat = new THREE.MeshStandardMaterial({
+      color: '#2c1824',
+      metalness: 0.75,
+      roughness: 0.28,
+    });
+    const accentMat = new THREE.MeshStandardMaterial({
+      color: '#ff3b5c',
+      emissive: '#ff1f47',
+      emissiveIntensity: 1.1,
+    });
+    const coneMat = new THREE.MeshBasicMaterial({
+      color: '#ff3b5c',
+      transparent: true,
+      opacity: 0.18,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    for (const drone of this.system.drones) {
+      const root = new THREE.Group();
+      const fuselage = new THREE.Mesh(new THREE.ConeGeometry(1.1, 3.8, 4), bodyMat);
+      fuselage.rotation.x = -Math.PI / 2;
+      root.add(fuselage);
+
+      for (const side of [-1, 1]) {
+        const wing = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.14, 1.2), bodyMat);
+        wing.position.set(side * 1.4, 0, 0.7);
+        wing.rotation.y = side * 0.45;
+        root.add(wing);
+
+        const trim = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.16, 0.2), accentMat);
+        trim.position.set(side * 1.4, 0.04, 1.15);
+        trim.rotation.y = side * 0.45;
+        root.add(trim);
+      }
+
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.42, 10, 10), accentMat);
+      eye.position.set(0, 0.25, -1.3);
+      root.add(eye);
+
+      // Sweeping hostile red scanner cone
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(3.2, 10, 14, 1, true), coneMat.clone());
+      cone.rotation.x = Math.PI / 2;
+      cone.position.set(0, 0, -6.5);
+      root.add(cone);
+
+      // EMP Stun ring (visible only when jammed)
+      const stunRing = new THREE.Mesh(
+        new THREE.TorusGeometry(2.6, 0.12, 8, 24),
+        new THREE.MeshBasicMaterial({ color: '#52f0e8', transparent: true, opacity: 0.85 }),
+      );
+      stunRing.rotation.x = Math.PI / 2;
+      stunRing.visible = false;
+      root.add(stunRing);
+
+      root.position.set(drone.x, 1.2, drone.z);
+      this.scene.add(root);
+      this.droneMeshes.set(drone.id, { root, cone, stunRing, drone });
     }
   }
 
   _buildShip() {
-    // Procedural hero survey frigate: ISV Solstice-9
+    // Detailed Hero Survey Frigate: ISV Solstice-9
     const shipRoot = new THREE.Group();
 
-    const hullMat = new THREE.MeshStandardMaterial({ color: '#e6eef8', metalness: 0.52, roughness: 0.28 });
-    const trimMat = new THREE.MeshStandardMaterial({ color: '#f0b148', metalness: 0.78, roughness: 0.24 });
-    const darkMat = new THREE.MeshStandardMaterial({ color: '#24344d', metalness: 0.6, roughness: 0.4 });
+    const hullMat = new THREE.MeshStandardMaterial({ color: '#eaf2fc', metalness: 0.56, roughness: 0.24 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: '#f3b64c', metalness: 0.82, roughness: 0.2 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: '#1e2f48', metalness: 0.68, roughness: 0.35 });
     const canopyMat = new THREE.MeshStandardMaterial({
       color: '#52f0e8',
-      emissive: '#22a8b8',
-      emissiveIntensity: 0.85,
-      metalness: 0.2,
-      roughness: 0.1,
+      emissive: '#1ab8cc',
+      emissiveIntensity: 1.05,
+      metalness: 0.25,
+      roughness: 0.08,
     });
 
-    // Tapered forward fuselage (points along -Z)
-    const nose = new THREE.Mesh(new THREE.ConeGeometry(1.15, 3.6, 6), hullMat);
+    // Forward aerospace prow + twin telemetry needles
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(1.18, 4.0, 8), hullMat);
     nose.rotation.x = -Math.PI / 2;
-    nose.position.z = -3.1;
+    nose.position.z = -3.4;
     shipRoot.add(nose);
 
-    const fuselage = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.45, 3.4, 6), hullMat);
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(1.22, 1.32, 0.45, 8), trimMat);
+    collar.rotation.x = Math.PI / 2;
+    collar.position.z = -1.35;
+    shipRoot.add(collar);
+
+    const fuselage = new THREE.Mesh(new THREE.CylinderGeometry(1.24, 1.52, 3.6, 8), hullMat);
     fuselage.rotation.x = Math.PI / 2;
-    fuselage.position.z = 0.2;
+    fuselage.position.z = 0.45;
     shipRoot.add(fuselage);
 
-    // Warm golden survey spine & bridge canopy
-    const spine = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.62, 4.4), trimMat);
-    spine.position.set(0, 0.85, -0.5);
+    for (const side of [-1, 1]) {
+      const probe = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.08, 1.8, 6), trimMat);
+      probe.rotation.x = Math.PI / 2;
+      probe.position.set(side * 0.42, -0.1, -4.6);
+      shipRoot.add(probe);
+    }
+
+    // Golden survey spine & glowing glass bridge canopy
+    const spine = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.65, 4.8), trimMat);
+    spine.position.set(0, 0.88, -0.35);
     shipRoot.add(spine);
 
-    const canopy = new THREE.Mesh(new THREE.SphereGeometry(0.74, 16, 12), canopyMat);
-    canopy.scale.set(0.9, 0.55, 1.45);
-    canopy.position.set(0, 0.82, -1.65);
+    const canopy = new THREE.Mesh(new THREE.SphereGeometry(0.78, 18, 14), canopyMat);
+    canopy.scale.set(0.92, 0.56, 1.55);
+    canopy.position.set(0, 0.86, -1.75);
     shipRoot.add(canopy);
 
-    // Swept dual gold-foil survey wings with cyan wingtip nav strobes
+    // Swept delta survey wings + recessed solar arrays + outboard ion nacelles
     const strobeMat = new THREE.MeshBasicMaterial({ color: '#52f0e8' });
+    const goldGlow = new THREE.MeshBasicMaterial({ color: '#ffd978' });
     for (const side of [-1, 1]) {
-      const wing = new THREE.Mesh(new THREE.BoxGeometry(4.1, 0.16, 1.7), hullMat);
-      wing.position.set(side * 2.55, 0.02, 0.65);
-      wing.rotation.y = side * -0.32;
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(4.5, 0.16, 1.85), hullMat);
+      wing.position.set(side * 2.75, 0.02, 0.72);
+      wing.rotation.y = side * -0.34;
       shipRoot.add(wing);
 
-      const solarPanel = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.19, 0.98), trimMat);
-      solarPanel.position.set(side * 2.8, 0.05, 0.74);
-      solarPanel.rotation.y = side * -0.32;
+      const solarPanel = new THREE.Mesh(new THREE.BoxGeometry(3.05, 0.21, 1.04), trimMat);
+      solarPanel.position.set(side * 2.95, 0.05, 0.8);
+      solarPanel.rotation.y = side * -0.34;
       shipRoot.add(solarPanel);
 
-      const strobe = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), strobeMat);
-      strobe.position.set(side * 4.5, 0.08, 1.32);
+      const winglet = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.95, 1.3), darkMat);
+      winglet.position.set(side * 4.78, 0.32, 1.38);
+      winglet.rotation.z = side * -0.25;
+      shipRoot.add(winglet);
+
+      const strobe = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), strobeMat);
+      strobe.position.set(side * 4.85, 0.76, 1.48);
       shipRoot.add(strobe);
 
-      const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.56, 2.5, 12), darkMat);
+      const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.62, 2.8, 12), darkMat);
       pod.rotation.x = Math.PI / 2;
-      pod.position.set(side * 1.45, -0.15, 1.65);
+      pod.position.set(side * 1.52, -0.14, 1.72);
       shipRoot.add(pod);
 
-      const nozzleRing = new THREE.Mesh(new THREE.TorusGeometry(0.44, 0.07, 8, 20), trimMat);
-      nozzleRing.position.set(side * 1.45, -0.15, 2.88);
+      const intakeRing = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.07, 8, 20), trimMat);
+      intakeRing.position.set(side * 1.52, -0.14, 0.38);
+      shipRoot.add(intakeRing);
+
+      const nozzleRing = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.09, 8, 20), goldGlow);
+      nozzleRing.position.set(side * 1.52, -0.14, 3.08);
       shipRoot.add(nozzleRing);
     }
 
-    // Dorsal tail stabilizer fin & rotating harmonic dish
-    const dorsalFin = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.15, 1.75), trimMat);
-    dorsalFin.position.set(0, 1.15, 1.65);
-    dorsalFin.rotation.x = -0.35;
-    shipRoot.add(dorsalFin);
+    // Twin canted dorsal stabilizer fins + rotating harmonic dish
+    for (const side of [-1, 1]) {
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.25, 1.8), trimMat);
+      fin.position.set(side * 0.55, 1.15, 1.85);
+      fin.rotation.x = -0.35;
+      fin.rotation.z = side * -0.28;
+      shipRoot.add(fin);
+    }
 
     const dishGroup = new THREE.Group();
-    dishGroup.position.set(0, 1.42, 0.25);
-    const dish = new THREE.Mesh(new THREE.ConeGeometry(0.76, 0.34, 16, 1, true), trimMat);
+    dishGroup.position.set(0, 1.52, 0.15);
+    const dish = new THREE.Mesh(new THREE.ConeGeometry(0.84, 0.36, 18, 1, true), trimMat);
     dish.rotation.x = Math.PI * 0.78;
     dishGroup.add(dish);
+    const dishCore = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 10), strobeMat);
+    dishCore.position.y = 0.15;
+    dishGroup.add(dishCore);
     shipRoot.add(dishGroup);
     this.shipDish = dishGroup;
 
-    // Tapered twin ion thruster plumes (base at engine nozzle, sharp glowing tip trailing aft)
-    const plumeGeo = new THREE.ConeGeometry(0.42, 4.4, 16, 1, true);
-    plumeGeo.rotateX(Math.PI / 2); // tip now points along +Z (aft)
-    plumeGeo.translate(0, 0, 2.2);
-    const coreGeo = new THREE.ConeGeometry(0.2, 2.6, 12, 1, true);
+    // Layered glowing plasma ion plumes (translucent cyan/gold plasma sheath + hot core)
+    const plumeGeo = new THREE.ConeGeometry(0.5, 4.8, 18, 1, true);
+    plumeGeo.rotateX(Math.PI / 2);
+    plumeGeo.translate(0, 0, 2.4);
+    const coreGeo = new THREE.ConeGeometry(0.24, 2.8, 12, 1, true);
     coreGeo.rotateX(Math.PI / 2);
-    coreGeo.translate(0, 0, 1.3);
+    coreGeo.translate(0, 0, 1.4);
 
-    const plumeMat = new THREE.MeshBasicMaterial({
-      color: '#52f0e8',
-      transparent: true,
-      opacity: 0.78,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const coreMat = new THREE.MeshBasicMaterial({
-      color: '#ffffff',
-      transparent: true,
-      opacity: 0.92,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
+    const nozzleGlowTex = createGlowTexture('rgba(255,255,255,0.95)', 'rgba(82,240,232,0.75)', 'rgba(82,240,232,0)');
     this.plumes = [];
     for (const side of [-1, 1]) {
       const plumeGroup = new THREE.Group();
-      plumeGroup.position.set(side * 1.45, -0.15, 2.9);
-      const outer = new THREE.Mesh(plumeGeo, plumeMat.clone());
-      const inner = new THREE.Mesh(coreGeo, coreMat.clone());
+      plumeGroup.position.set(side * 1.52, -0.14, 3.1);
+      const outer = new THREE.Mesh(
+        plumeGeo,
+        new THREE.MeshBasicMaterial({
+          color: '#52f0e8',
+          transparent: true,
+          opacity: 0.62,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      const inner = new THREE.Mesh(
+        coreGeo,
+        new THREE.MeshBasicMaterial({
+          color: '#e6ffff',
+          transparent: true,
+          opacity: 0.85,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      const flare = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: nozzleGlowTex,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          transparent: true,
+          opacity: 0.85,
+        }),
+      );
+      flare.scale.set(2.4, 2.4, 1);
       plumeGroup.add(outer);
       plumeGroup.add(inner);
-      plumeGroup.userData.outer = outer;
+      plumeGroup.add(flare);
+      plumeGroup.userData = { outer, inner, flare };
       shipRoot.add(plumeGroup);
       this.plumes.push(plumeGroup);
     }
 
-    // Soft engine beacon glow
-    const engineLight = new THREE.PointLight('#52f0e8', 2.4, 24);
-    engineLight.position.set(0, 0.4, 3.4);
+    const engineLight = new THREE.PointLight('#52f0e8', 2.8, 28);
+    engineLight.position.set(0, 0.4, 3.8);
     shipRoot.add(engineLight);
 
     this.shipGroup = shipRoot;
     this.scene.add(shipRoot);
 
-    // Glowing 3D flight trail line behind ship
+    // Dual glowing flight trail ribbon (left & right wingtip contrails)
     const maxTrail = 64;
     const trailGeo = new THREE.BufferGeometry();
     trailGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(maxTrail * 3), 3));
     const trailMat = new THREE.LineBasicMaterial({
       color: '#52f0e8',
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.78,
     });
     this.trailLine = new THREE.Line(trailGeo, trailMat);
     this.trailLine.frustumCulled = false;
@@ -452,10 +735,10 @@ export class OrbitalSceneController {
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(32 * 3), 3));
     const mat = new THREE.LineDashedMaterial({
       color: '#f6be5c',
-      dashSize: 2.8,
+      dashSize: 3.0,
       gapSize: 1.8,
       transparent: true,
-      opacity: 0.82,
+      opacity: 0.88,
     });
     this.courseLine = new THREE.Line(geo, mat);
     this.courseLine.frustumCulled = false;
@@ -482,7 +765,7 @@ export class OrbitalSceneController {
       new THREE.MeshBasicMaterial({
         color: '#4ce8e0',
         transparent: true,
-        opacity: 0.14,
+        opacity: 0.16,
         wireframe: true,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
@@ -499,9 +782,9 @@ export class OrbitalSceneController {
     this.trailPoints = [];
     const fx = -Math.sin(ship.heading);
     const fz = -Math.cos(ship.heading);
-    for (let i = 0; i < 42; i++) {
+    for (let i = 0; i < 46; i++) {
       const dist = i * 1.15;
-      const curve = Math.sin(i * 0.12) * 0.85;
+      const curve = Math.sin(i * 0.12) * 0.9;
       this.trailPoints.push(new THREE.Vector3(ship.x - fx * dist - fz * curve, 0, ship.z - fz * dist + fx * curve));
     }
   }
@@ -517,35 +800,49 @@ export class OrbitalSceneController {
   }
 
   update(state, dt, time) {
-    // Animate central star & corona
+    for (const mat of this.animatedShaders) {
+      mat.uniforms.uTime.value = time;
+    }
+
     this.starMesh.rotation.y += dt * 0.14;
-    const pulse = 108 + Math.sin(time * 2.4) * 5;
+    this.coronaPlane.lookAt(this.camera.position);
+    const pulse = 114 + Math.sin(time * 2.4) * 6;
     this.coronaSprite.scale.set(pulse, pulse, 1);
 
-    // Sync world positions and telemetry rings
     for (const [id, entry] of this.worldMeshes.entries()) {
       const w = entry.world;
       entry.group.position.set(w.x, 0, w.z);
       if (w.kind === 'ark' && entry.group.userData.gimbals) {
-        const [g0, g1, g2, core] = entry.group.userData.gimbals;
+        const [g0, g1, g2, core, shell] = entry.group.userData.gimbals;
         g0.rotation.y += dt * 0.35;
-        g1.rotation.z += dt * 0.5;
-        g2.rotation.x += dt * 0.65;
+        g1.rotation.z += dt * 0.52;
+        g2.rotation.x += dt * 0.68;
         core.rotation.y -= dt * 0.9;
-      } else if (w.kind === 'station') {
-        entry.group.rotation.y += dt * 0.25;
+        shell.rotation.x += dt * 0.45;
+      } else if (w.kind === 'station' || w.kind === 'wreck') {
+        entry.group.rotation.y += dt * 0.22;
+        if (entry.group.userData.strobes) {
+          const blink = Math.sin(time * 7) > 0 ? 1 : 0.25;
+          for (const st of entry.group.userData.strobes) {
+            st.scale.setScalar(0.85 + blink * 0.35);
+          }
+        }
+      } else if (w.kind === 'rift') {
+        entry.group.userData.riftDisk.rotation.z += dt * 0.35;
       } else {
         entry.group.children[0].rotation.y += dt * 0.16;
+        if (entry.group.userData.clouds) {
+          entry.group.userData.clouds.rotation.y += dt * 0.24;
+        }
       }
 
       const isTarget = state.targetWorldId === id;
       entry.haloRing.material.color.set(isTarget ? '#f6be5c' : w.scanned ? '#52f0e8' : '#53769c');
-      entry.haloRing.material.opacity = isTarget ? 0.86 : w.scanned ? 0.5 : 0.24;
+      entry.haloRing.material.opacity = isTarget ? 0.9 : w.scanned ? 0.54 : 0.24;
       const scale = isTarget ? 1.04 + Math.sin(time * 5) * 0.05 : 1.0;
       entry.haloRing.scale.setScalar(scale);
     }
 
-    // Rotate asteroids & fuel caches
     for (const item of this.asteroidMeshes) {
       item.mesh.rotation.x += dt * item.ast.rotSpeed;
       item.mesh.rotation.y += dt * item.ast.rotSpeed * 0.7;
@@ -560,23 +857,39 @@ export class OrbitalSceneController {
       }
     }
 
-    // Update hero ship transform & ion plumes
-    const ship = state.ship;
-    this.shipGroup.position.set(ship.x, Math.sin(time * 2.2) * 0.28, ship.z);
-    this.shipGroup.rotation.set(0, ship.heading, ship.bank);
-    this.shipDish.rotation.y += dt * 1.3;
+    // Update 3D Corsair Pirate Drones
+    for (const entry of this.droneMeshes.values()) {
+      const d = entry.drone;
+      entry.root.position.set(d.x, 1.4 + Math.sin(time * 3.2 + d.orbitRadius) * 0.45, d.z);
+      entry.root.rotation.y = d.heading;
+      const stunned = d.stunTimer > 0;
+      entry.cone.visible = !stunned;
+      entry.stunRing.visible = stunned;
+      if (stunned) {
+        entry.stunRing.rotation.z += dt * 4.5;
+      } else {
+        entry.cone.material.opacity = d.alerting ? 0.34 : 0.16;
+      }
+    }
 
-    const thrustScale = ship.boosting ? 1.85 : ship.thrusting ? 1.25 : 0.45;
+    // Update hero ship transform & plumes
+    const ship = state.ship;
+    this.shipGroup.position.set(ship.x, Math.sin(time * 2.2) * 0.26, ship.z);
+    this.shipGroup.rotation.set(0, ship.heading, ship.bank);
+    this.shipDish.rotation.y += dt * 1.4;
+
+    const thrustScale = ship.boosting ? 1.7 : ship.thrusting ? 1.18 : 0.42;
     const flicker = 0.92 + Math.sin(time * 38) * 0.12;
     for (const plume of this.plumes) {
       plume.scale.set(1, 1, thrustScale * flicker);
-      const outer = plume.userData.outer;
-      outer.material.color.set(ship.boosting ? '#ffd978' : '#52f0e8');
-      outer.material.opacity = ship.thrusting || ship.boosting ? 0.88 : 0.38;
+      const { outer, flare } = plume.userData;
+      outer.material.color.set(ship.boosting ? '#ffcf66' : '#52f0e8');
+      outer.material.opacity = ship.thrusting || ship.boosting ? 0.74 : 0.34;
+      flare.scale.setScalar(ship.boosting ? 3.0 : ship.thrusting ? 2.2 : 1.3);
     }
 
-    // Update 3D flight trail
-    const tailOffset = new THREE.Vector3(0, 0, 2.9).applyEuler(this.shipGroup.rotation);
+    // Flight trail
+    const tailOffset = new THREE.Vector3(0, 0, 3.1).applyEuler(this.shipGroup.rotation);
     const tailPos = new THREE.Vector3(ship.x + tailOffset.x, 0, ship.z + tailOffset.z);
     if (this.trailPoints.length === 0 || tailPos.distanceTo(this.trailPoints[0]) > 0.7) {
       this.trailPoints.unshift(tailPos);
@@ -589,14 +902,14 @@ export class OrbitalSceneController {
     }
     posAttr.needsUpdate = true;
 
-    // Update plotted route arc toward target world
+    // Route arc to locked target world
     const target = getWorldById(this.system, state.targetWorldId);
     const arcAttr = this.courseLine.geometry.attributes.position;
     for (let i = 0; i < 32; i++) {
       const t = i / 31;
       const x = THREE.MathUtils.lerp(ship.x, target.x, t);
       const z = THREE.MathUtils.lerp(ship.z, target.z, t);
-      const lift = Math.sin(t * Math.PI) * 6.5;
+      const lift = Math.sin(t * Math.PI) * 7.2;
       arcAttr.setXYZ(i, x, lift, z);
     }
     arcAttr.needsUpdate = true;
@@ -611,7 +924,7 @@ export class OrbitalSceneController {
       p.ring.scale.setScalar(Math.max(1, p.radius));
       p.dome.scale.setScalar(p.radius);
       p.ring.material.opacity = Math.max(0, (1 - progress) * 0.95);
-      p.dome.material.opacity = Math.max(0, (1 - progress) * 0.18);
+      p.dome.material.opacity = Math.max(0, (1 - progress) * 0.2);
       if (progress >= 1) {
         this.scene.remove(p.ring);
         this.scene.remove(p.dome);
@@ -621,7 +934,6 @@ export class OrbitalSceneController {
       }
     }
 
-    // Smooth camera chase around ship with user orbit yaw/pitch
     const lookTarget = new THREE.Vector3(ship.x, 1.5, ship.z);
     const camX = ship.x + Math.sin(this.camYaw) * Math.cos(this.camPitch) * this.camDistance;
     const camY = Math.sin(this.camPitch) * this.camDistance + 3.2;
@@ -634,12 +946,13 @@ export class OrbitalSceneController {
     const labels = [];
     const proj = new THREE.Vector3();
     for (const w of this.system.worlds) {
-      proj.set(w.x, w.radius + 3.6, w.z);
+      proj.set(w.x, w.radius + 3.8, w.z);
       proj.project(this.camera);
       if (proj.z > 1) continue;
       const sx = (proj.x * 0.5 + 0.5) * width;
       const sy = (-proj.y * 0.5 + 0.5) * height;
-      if (sx < 30 || sx > width - 30 || sy < 86 || sy > height - 45) continue;
+      if (sx < 274 || sx > width - 314 || sy < 98 || sy > height - 104) continue;
+      if (state.activeDilemma && sx > width * 0.5 - 245 && sx < width * 0.5 + 245 && sy < 345) continue;
       const dist = Math.hypot(w.x - state.ship.x, w.z - state.ship.z);
       labels.push({
         id: w.id,
