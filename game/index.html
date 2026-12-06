@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PERIHELION ATLAS — Deep-System Exploration</title>
+  <link rel="stylesheet" href="./styles/hud.css" />
+</head>
+<body>
+  <div id="viewport-root">
+    <canvas id="scene-canvas" aria-label="Perihelion Atlas 3D viewport"></canvas>
+    <div id="world-labels" aria-hidden="true"></div>
+  </div>
+
+  <!-- Top Telemetry Bar -->
+  <header id="telemetry-bar" class="hud-panel">
+    <div class="brand-block">
+      <div class="brand-eyebrow">HELIOS-V SURVEY CORPS</div>
+      <div class="brand-title">PERIHELION ATLAS</div>
+      <div class="mode-badge" id="mode-badge">ORBITAL FLIGHT · ISV SOLSTICE-9</div>
+    </div>
+
+    <div class="resource-strip">
+      <div class="metric-card" id="metric-fuel">
+        <div class="metric-label">PROPELLANT</div>
+        <div class="metric-value"><span id="val-fuel">100</span><span class="metric-unit">%</span></div>
+        <div class="metric-bar"><div class="metric-fill fuel-fill" id="bar-fuel" style="width:100%"></div></div>
+      </div>
+
+      <div class="metric-card" id="metric-hull">
+        <div class="metric-label">HULL INTEGRITY</div>
+        <div class="metric-value"><span id="val-hull">100</span><span class="metric-unit">%</span></div>
+        <div class="metric-bar"><div class="metric-fill hull-fill" id="bar-hull" style="width:100%"></div></div>
+      </div>
+
+      <div class="metric-card" id="metric-isotopes">
+        <div class="metric-label">ISOTOPES</div>
+        <div class="metric-value"><span id="val-isotopes">0</span><span class="metric-unit">u</span></div>
+        <div class="metric-sub" id="sub-isotopes">SURFACE ORE</div>
+      </div>
+
+      <div class="metric-card" id="metric-credits">
+        <div class="metric-label">SURVEY CREDITS</div>
+        <div class="metric-value accent-gold"><span id="val-credits">0</span><span class="metric-unit">cr</span></div>
+        <div class="metric-sub" id="sub-discoveries">0 / 16 LOGGED</div>
+      </div>
+
+      <div class="metric-card metric-clock" id="metric-clock">
+        <div class="metric-label">PERIHELION FLARE</div>
+        <div class="metric-value accent-amber"><span id="val-clock">12:00</span></div>
+        <div class="metric-sub" id="sub-sector">INNER CORONA</div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Target Navigation Lock Panel (Top-Left beneath header) -->
+  <aside id="target-panel" class="hud-panel">
+    <div class="panel-header">
+      <span class="panel-title">COURSE LOCK</span>
+      <span class="panel-tag" id="target-tier">TIER I</span>
+    </div>
+    <div class="target-name" id="target-name">VESPERA</div>
+    <div class="target-biome" id="target-biome">Glass Desert World</div>
+    <div class="target-stats">
+      <div><span class="stat-k">DIST</span><span class="stat-v" id="target-dist">0.0 AU</span></div>
+      <div><span class="stat-k">EST FUEL</span><span class="stat-v" id="target-fuel">0%</span></div>
+      <div><span class="stat-k">SITES</span><span class="stat-v" id="target-sites">0 / 2</span></div>
+    </div>
+    <div class="target-hint" id="target-hint">Fly closer and pulse [SPACE] to scan.</div>
+  </aside>
+
+  <!-- Right Panel: Discovery Log -->
+  <aside id="discovery-panel" class="hud-panel">
+    <div class="panel-header">
+      <span class="panel-title">DISCOVERY LOG</span>
+      <span class="panel-tag" id="log-count">0 / 16</span>
+    </div>
+    <ul id="discovery-list" class="discovery-list"></ul>
+    <div class="upgrade-strip" id="active-upgrades"></div>
+  </aside>
+
+  <!-- Bottom-Left: Live Tactical Star Chart / Surface Radar -->
+  <section id="radar-panel" class="hud-panel">
+    <div class="panel-header">
+      <span class="panel-title" id="radar-title">ORBITAL CHART</span>
+      <span class="panel-tag" id="radar-speed">0.0 km/s</span>
+    </div>
+    <canvas id="radar-canvas" width="216" height="216"></canvas>
+    <div class="radar-legend">
+      <span><i class="dot dot-ship"></i>Craft</span>
+      <span><i class="dot dot-world"></i>World</span>
+      <span><i class="dot dot-relic"></i>Relic</span>
+    </div>
+  </section>
+
+  <!-- Center Discovery Toast Banner -->
+  <div id="discovery-toast" class="discovery-toast hidden" role="status" aria-live="polite">
+    <div class="toast-badge" id="toast-badge">ANOMALY DECODED</div>
+    <div class="toast-title" id="toast-title">RESONANT LENS RECOVERED</div>
+    <div class="toast-detail" id="toast-detail">Deep-dish harmonic range expanded by +45%.</div>
+  </div>
+
+  <!-- Bottom Center Action Dock -->
+  <nav id="action-dock" class="hud-panel" aria-label="Ship controls">
+    <button type="button" class="action-btn primary" id="btn-scan">
+      <kbd>SPACE</kbd><span>PULSE SCAN</span>
+    </button>
+    <button type="button" class="action-btn" id="btn-rover">
+      <kbd>L</kbd><span id="btn-rover-label">DEPLOY ROVER</span>
+    </button>
+    <button type="button" class="action-btn" id="btn-dock">
+      <kbd>E</kbd><span id="btn-dock-label">DOCK / EXTRACT</span>
+    </button>
+    <button type="button" class="action-btn" id="btn-codex">
+      <kbd>C</kbd><span>ATLAS CODEX</span>
+    </button>
+    <button type="button" class="action-btn" id="btn-audio">
+      <kbd>M</kbd><span id="btn-audio-label">AUDIO ON</span>
+    </button>
+  </nav>
+
+  <!-- Compact Control Hint Footer -->
+  <div id="controls-strip">
+    <span><kbd>W A S D</kbd> Thrust / Steer</span>
+    <span><kbd>SHIFT</kbd> Ion Boost</span>
+    <span><kbd>CLICK</kbd> Lock Target</span>
+    <span><kbd>DRAG</kbd> Orbit Camera</span>
+    <span><kbd>WHEEL</kbd> Zoom</span>
+  </div>
+
+  <!-- Title / Mission Briefing Overlay -->
+  <div id="title-overlay" class="modal-backdrop">
+    <div class="modal-card title-card">
+      <div class="brand-eyebrow">EXPEDITION DIRECTIVE · HELIOS-V</div>
+      <h1 class="hero-title">PERIHELION ATLAS</h1>
+      <p class="hero-copy">
+        Chart the eight worlds of the Helios-V expanse before the Perihelion Flare sweeps the sector.
+        Manage propellant and hull heat, deploy your surface rover to extract isotopes, decode ancient
+        harmonics that upgrade your ship, and unlock the outer <strong>Perihelion Ark</strong>.
+      </p>
+      <div class="briefing-grid">
+        <div class="brief-item">
+          <strong>1. Chart &amp; Scan</strong>
+          <span>Pilot with WASD + Shift boost. Pulse Space to reveal anomalies, fuel caches, and landing zones.</span>
+        </div>
+        <div class="brief-item">
+          <strong>2. Land the Rover</strong>
+          <span>Approach any scanned world and press L to drive the SRV-4 across 3D planetary terrain.</span>
+        </div>
+        <div class="brief-item">
+          <strong>3. Upgrade &amp; Push Deep</strong>
+          <span>Discoveries unlock ship refits at Cinder Relay. Decode 3 Ark Harmonics and reach the outer verge.</span>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="cta-btn" id="btn-launch">LAUNCH EXPEDITION</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Atlas Codex & Drydock Upgrade Modal -->
+  <div id="codex-overlay" class="modal-backdrop hidden">
+    <div class="modal-card codex-card">
+      <div class="codex-head">
+        <div>
+          <div class="brand-eyebrow">CARTOGRAPHIC ARCHIVE &amp; SHIP REFIT BAY</div>
+          <h2>PERIHELION ATLAS CODEX</h2>
+        </div>
+        <button type="button" class="close-btn" id="btn-close-codex">CLOSE [C]</button>
+      </div>
+
+      <div class="codex-columns">
+        <section class="codex-col">
+          <h3>CHARTED WORLDS &amp; SITES</h3>
+          <div id="codex-worlds" class="codex-list"></div>
+        </section>
+
+        <section class="codex-col">
+          <h3>SHIP REFITS &amp; HARMONICS</h3>
+          <div class="dock-services" id="dock-services">
+            <button type="button" class="service-btn" id="btn-refuel">REFUEL + REPAIR (CINDER RELAY)</button>
+            <div class="service-note" id="dock-status-note">Dock at Cinder Relay for free fuel &amp; hull repair.</div>
+          </div>
+          <div id="codex-upgrades" class="codex-list"></div>
+          <h3 class="sub-heading">RECOVERED DISCOVERIES</h3>
+          <div id="codex-entries" class="codex-entries"></div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mission Outcome Modal -->
+  <div id="outcome-overlay" class="modal-backdrop hidden">
+    <div class="modal-card outcome-card">
+      <div class="brand-eyebrow" id="outcome-eyebrow">EXPEDITION COMPLETE</div>
+      <h2 id="outcome-title">PERIHELION ARK CHARTED</h2>
+      <p id="outcome-summary"></p>
+      <div class="outcome-stats" id="outcome-stats"></div>
+      <div class="modal-actions">
+        <button type="button" class="cta-btn" id="btn-restart">NEW EXPEDITION</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
