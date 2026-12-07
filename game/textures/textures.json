@@ -1,0 +1,71 @@
+{
+ "license": "AITextured Free Commercial License - personal & commercial use OK; raw files may NOT be resold/redistributed as standalone assets; no AI training without permission.",
+ "source": "https://aitextured.com/textures/",
+ "textures": {
+  "asteroid-or-planetary-rock-ground-texture-free-pbr": {
+   "maps": [
+    "basecolor.jpg",
+    "normal.png",
+    "roughness.png"
+   ],
+   "native": "1024x1024",
+   "bytes": {
+    "basecolor.jpg": 225086,
+    "normal.png": 2135351,
+    "roughness.png": 520561
+   }
+  },
+  "ancient-sandstone-seamless-texture": {
+   "maps": [
+    "basecolor.jpg",
+    "normal.png",
+    "roughness.png"
+   ],
+   "native": "1024x1024",
+   "bytes": {
+    "basecolor.jpg": 472575,
+    "normal.png": 2801159,
+    "roughness.png": 587070
+   }
+  },
+  "bumpy-ice-texture-free-pbr": {
+   "maps": [
+    "basecolor.jpg",
+    "normal.png",
+    "roughness.png"
+   ],
+   "native": "1024x1024",
+   "bytes": {
+    "basecolor.jpg": 68483,
+    "normal.png": 951694,
+    "roughness.png": 310906
+   }
+  },
+  "detailed-basalt-texture-seamless": {
+   "maps": [
+    "basecolor.jpg",
+    "normal.png",
+    "roughness.png"
+   ],
+   "native": "1024x1024",
+   "bytes": {
+    "basecolor.jpg": 493303,
+    "normal.png": 2832566,
+    "roughness.png": 541856
+   }
+  },
+  "aged-aluminum-texture-seamless": {
+   "maps": [
+    "basecolor.jpg",
+    "normal.png",
+    "roughness.png"
+   ],
+   "native": "1024x1024",
+   "bytes": {
+    "basecolor.jpg": 255290,
+    "normal.png": 2231038,
+    "roughness.png": 526671
+   }
+  }
+ }
+}

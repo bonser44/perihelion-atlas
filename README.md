@@ -10,7 +10,7 @@
 - **Dual-scale 3D exploration**: Seamless transition between Newtonian orbital flight (`shipScene.js`) with custom GLSL Fresnel atmospheres & accretion lensing (`shaders.js`), and procedural biome surface rover expeditions (`roverScene.js`) under shimmering twilight auroras.
 - **Twelve original worlds & sites**: Solis Crucible, Cinder Relay, Vespera, Ochre Foundry, Virelia Spires, Thalassa-4, Kestrel Ring, Drifter's Grave, Aurelia Vault, Boreal Spire, Null Choir Rift, and The Perihelion Ark.
 - **Deep-space hazards, dilemmas & progression**: Patrolling 3D Corsair pirate drones (jammed with EMP scans), 6 multi-choice distress & anomaly dilemmas (`events.js`), 8 Drydock ship refits, 8 Precursor Artifacts, and 10 Survey Medals (`catalog.js`).
-- **100% offline & procedural**: Vendored minified Three.js (`game/vendor/three.module.min.js`), procedural CanvasTextures, custom GLSL shaders, and procedural Web Audio synthesis with zero network requests.
+- **100% offline & procedural**: Vendored minified Three.js (`game/vendor/three.module.min.js`), procedural CanvasTextures, vendored aitextured PBR sets for rocky worlds, ship hull & rover terrain (`game/textures/`, AITextured Free Commercial License), custom GLSL shaders, and procedural Web Audio synthesis with zero network requests.
 
 ## Run it
 

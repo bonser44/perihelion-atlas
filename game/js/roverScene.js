@@ -7,6 +7,7 @@ import {
   createRingTexture,
   createTerrainDetailTexture,
 } from './textures.js';
+import { loadPBRSet } from './pbr.js';
 import { createAuroraCurtainMaterial } from './shaders.js';
 
 export function sampleTerrainHeight(x, z, seedOffset = 0) {
@@ -182,8 +183,11 @@ export class RoverSceneController {
     geo.computeVertexNormals();
 
     const detailTex = createTerrainDetailTexture(world.kind, world.palette, Math.round(world.orbitRadius));
+    const terrainPBR = loadPBRSet('asteroid-or-planetary-rock-ground-texture-free-pbr', 6, 6);
     const mat = new THREE.MeshStandardMaterial({
       map: detailTex,
+      normalMap: terrainPBR.normalMap,
+      normalScale: new THREE.Vector2(0.6, 0.6),
       vertexColors: true,
       roughness: world.kind === 'cryo' || world.kind === 'crystal' ? 0.34 : 0.78,
       metalness: world.kind === 'crystal' ? 0.28 : 0.1,

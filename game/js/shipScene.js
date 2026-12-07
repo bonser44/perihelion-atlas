@@ -10,6 +10,7 @@ import {
   createRingTexture,
   createStarSurfaceTexture,
 } from './textures.js';
+import { loadPBRSet, paletteTint } from './pbr.js';
 import {
   createAccretionDiskMaterial,
   createAtmosphereRimMaterial,
@@ -180,21 +181,39 @@ export class OrbitalSceneController {
       } else if (world.kind === 'rift') {
         this._populateRiftMesh(group);
       } else {
+        // Rocky worlds wear vendored aitextured PBR (map + normal + roughness);
+        // gas / ocean / biolum / crystal keep the procedural painter.
+        const pbrSlug =
+          world.kind === 'desert'
+            ? 'ancient-sandstone-seamless-texture'
+            : world.kind === 'cryo'
+              ? 'bumpy-ice-texture-free-pbr'
+              : world.kind === 'volcanic' || world.kind === 'crucible'
+                ? 'detailed-basalt-texture-seamless'
+                : null;
         const tex = createPlanetTexture(world.kind, world.palette, 100 + idx * 19);
+        const pbr = pbrSlug ? loadPBRSet(pbrSlug, 2, 1) : null;
         const isHot = world.kind === 'volcanic' || world.kind === 'crucible';
+        const bodyMatParams = {
+          map: pbr ? pbr.map : tex,
+          roughness: world.kind === 'ocean' ? 0.28 : world.kind === 'crystal' ? 0.24 : 0.68,
+          metalness: world.kind === 'crystal' ? 0.38 : world.kind === 'crucible' ? 0.28 : 0.1,
+          emissive: isHot
+            ? new THREE.Color('#661c08')
+            : world.kind === 'biolum'
+              ? new THREE.Color('#0c4a3c')
+              : new THREE.Color('#091322'),
+          emissiveIntensity: isHot ? 0.85 : world.kind === 'biolum' ? 0.55 : 0.24,
+        };
+        if (pbr) {
+          bodyMatParams.normalMap = pbr.normalMap;
+          bodyMatParams.normalScale = new THREE.Vector2(0.7, 0.7);
+          bodyMatParams.roughnessMap = pbr.roughnessMap;
+          bodyMatParams.color = paletteTint(world.palette.primary, 0.5);
+        }
         const body = new THREE.Mesh(
           new THREE.SphereGeometry(world.radius, 44, 32),
-          new THREE.MeshStandardMaterial({
-            map: tex,
-            roughness: world.kind === 'ocean' ? 0.28 : world.kind === 'crystal' ? 0.24 : 0.68,
-            metalness: world.kind === 'crystal' ? 0.38 : world.kind === 'crucible' ? 0.28 : 0.1,
-            emissive: isHot
-              ? new THREE.Color('#661c08')
-              : world.kind === 'biolum'
-                ? new THREE.Color('#0c4a3c')
-                : new THREE.Color('#091322'),
-            emissiveIntensity: isHot ? 0.85 : world.kind === 'biolum' ? 0.55 : 0.24,
-          }),
+          new THREE.MeshStandardMaterial(bodyMatParams),
         );
         body.userData = { worldId: world.id };
         group.add(body);
@@ -298,7 +317,8 @@ export class OrbitalSceneController {
 
   _populateDrydockMesh(group) {
     const goldMat = new THREE.MeshStandardMaterial({ color: '#e6b256', metalness: 0.78, roughness: 0.25 });
-    const hullMat = new THREE.MeshStandardMaterial({ color: '#a8c2de', metalness: 0.58, roughness: 0.32 });
+    const dockPBR = loadPBRSet('aged-aluminum-texture-seamless', 1, 1);
+    const hullMat = new THREE.MeshStandardMaterial({ color: '#a8c2de', metalness: 0.58, roughness: 0.32, map: dockPBR.map, normalMap: dockPBR.normalMap, normalScale: new THREE.Vector2(0.6, 0.6), roughnessMap: dockPBR.roughnessMap });
     const beaconMat = new THREE.MeshBasicMaterial({ color: '#52f0e8' });
 
     const ring = new THREE.Mesh(new THREE.TorusGeometry(4.6, 0.62, 14, 42), hullMat);
@@ -443,14 +463,21 @@ export class OrbitalSceneController {
 
   _buildAsteroidsAndCaches() {
     const rockGeo = new THREE.DodecahedronGeometry(1, 1);
+    const rockPBR = loadPBRSet('asteroid-or-planetary-rock-ground-texture-free-pbr', 1, 1);
     const plainMat = new THREE.MeshStandardMaterial({
-      map: createAsteroidTexture(false, 71),
+      map: rockPBR.map,
+      normalMap: rockPBR.normalMap,
+      normalScale: new THREE.Vector2(0.8, 0.8),
+      roughnessMap: rockPBR.roughnessMap,
       roughness: 0.88,
       metalness: 0.14,
       flatShading: true,
     });
     const oreMat = new THREE.MeshStandardMaterial({
-      map: createAsteroidTexture(true, 93),
+      map: rockPBR.map,
+      normalMap: rockPBR.normalMap,
+      normalScale: new THREE.Vector2(0.8, 0.8),
+      roughnessMap: rockPBR.roughnessMap,
       emissive: '#144d59',
       emissiveIntensity: 0.55,
       roughness: 0.72,
@@ -555,7 +582,8 @@ export class OrbitalSceneController {
     // Detailed Hero Survey Frigate: ISV Solstice-9
     const shipRoot = new THREE.Group();
 
-    const hullMat = new THREE.MeshStandardMaterial({ color: '#eaf2fc', metalness: 0.56, roughness: 0.24 });
+    const shipPBR = loadPBRSet('aged-aluminum-texture-seamless', 1, 1);
+    const hullMat = new THREE.MeshStandardMaterial({ color: '#eaf2fc', metalness: 0.56, roughness: 0.24, map: shipPBR.map, normalMap: shipPBR.normalMap, normalScale: new THREE.Vector2(0.6, 0.6), roughnessMap: shipPBR.roughnessMap });
     const trimMat = new THREE.MeshStandardMaterial({ color: '#f3b64c', metalness: 0.82, roughness: 0.2 });
     const darkMat = new THREE.MeshStandardMaterial({ color: '#1e2f48', metalness: 0.68, roughness: 0.35 });
     const canopyMat = new THREE.MeshStandardMaterial({
