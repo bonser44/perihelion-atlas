@@ -368,19 +368,20 @@ const input = new InputController(canvas, {
   onDilemmaChoice: handleDilemmaChoice,
   onCycleTarget: cycleTargetWorld,
   onCameraDrag: (dx, dy) => {
+    // Drag moves the camera TARGET; the scene eases the real angles toward it.
     if (state.mode === 'orbit') {
-      orbitalScene.camYaw -= dx * 0.0065;
-      orbitalScene.camPitch = THREE.MathUtils.clamp(orbitalScene.camPitch + dy * 0.0055, 0.14, 1.28);
+      orbitalScene.camYawTarget -= dx * 0.0065;
+      orbitalScene.camPitchTarget = THREE.MathUtils.clamp(orbitalScene.camPitchTarget + dy * 0.0055, 0.14, 1.28);
     } else {
-      roverScene.camYaw -= dx * 0.0065;
-      roverScene.camPitch = THREE.MathUtils.clamp(roverScene.camPitch + dy * 0.0055, 0.12, 0.92);
+      roverScene.camYawTarget -= dx * 0.0065;
+      roverScene.camPitchTarget = THREE.MathUtils.clamp(roverScene.camPitchTarget + dy * 0.0055, 0.12, 0.92);
     }
   },
   onCameraZoom: (deltaY) => {
     if (state.mode === 'orbit') {
-      orbitalScene.camDistance = THREE.MathUtils.clamp(orbitalScene.camDistance + deltaY * 0.04, 18, 136);
+      orbitalScene.camDistanceTarget = THREE.MathUtils.clamp(orbitalScene.camDistanceTarget + deltaY * 0.04, 18, 136);
     } else {
-      roverScene.camDistance = THREE.MathUtils.clamp(roverScene.camDistance + deltaY * 0.02, 10, 32);
+      roverScene.camDistanceTarget = THREE.MathUtils.clamp(roverScene.camDistanceTarget + deltaY * 0.02, 10, 32);
     }
   },
   onCanvasClick: (ndcX, ndcY) => {
@@ -419,19 +420,29 @@ function stepSimulation(dt) {
   if (state.mode === 'orbit') {
     const ship = state.ship;
     ship.scanCooldown = Math.max(0, ship.scanCooldown - dt);
-    ship.heading += axes.turn * 2.25 * dt;
-    ship.bank = THREE.MathUtils.lerp(ship.bank, axes.turn * 0.42, dt * 6);
+    // Smoothed steering: the turn rate eases toward its target (tau ~0.10 s)
+    // instead of snapping 0 -> full rate in one frame.
+    const targetTurnRate = axes.turn * 2.25;
+    ship.turnRate += (targetTurnRate - ship.turnRate) * (1 - Math.exp(-dt / 0.1));
+    ship.heading += ship.turnRate * dt;
+    ship.bank = THREE.MathUtils.lerp(ship.bank, (ship.turnRate / 2.25) * 0.42, dt * 6);
 
     const hasFuel = state.fuel > 0;
-    ship.thrusting = axes.forward > 0 && hasFuel;
-    ship.boosting = axes.forward > 0 && axes.boost && hasFuel;
-    ship.reverse = axes.forward < 0 && hasFuel;
+    // Smoothed throttle: thrust spools up (tau ~0.18 s) and down (~0.35 s)
+    // instead of switching full power on/off in one frame.
+    const thrustTarget = axes.forward !== 0 && hasFuel ? 1 : 0;
+    const thrustTau = thrustTarget > ship.thrustLevel ? 0.18 : 0.35;
+    ship.thrustLevel += (thrustTarget - ship.thrustLevel) * (1 - Math.exp(-dt / thrustTau));
+    ship.thrusting = axes.forward > 0 && ship.thrustLevel > 0.05;
+    ship.boosting = axes.forward > 0 && axes.boost && ship.thrustLevel > 0.05;
+    ship.reverse = axes.forward < 0 && ship.thrustLevel > 0.05;
 
-    if (axes.forward !== 0 && hasFuel) {
-      const accel = (axes.boost ? caps.thrustPower * 1.48 : caps.thrustPower) * (axes.forward > 0 ? 1 : -0.58);
+    if (axes.forward !== 0 && hasFuel) ship.thrustDir = axes.forward > 0 ? 1 : -0.58;
+    if (ship.thrustLevel > 0.001 && hasFuel) {
+      const accel = (axes.boost ? caps.thrustPower * 1.48 : caps.thrustPower) * ship.thrustDir * ship.thrustLevel;
       ship.vx += -Math.sin(ship.heading) * accel * dt;
       ship.vz += -Math.cos(ship.heading) * accel * dt;
-      const burnRate = (axes.boost ? 3.8 : 2.0) * caps.fuelBurnScale;
+      const burnRate = (axes.boost ? 3.8 : 2.0) * caps.fuelBurnScale * ship.thrustLevel;
       state.fuel = Math.max(0, state.fuel - burnRate * dt);
 
       thrustSoundTimer -= dt;
@@ -509,7 +520,9 @@ function stepSimulation(dt) {
   } else {
     const r = state.rover;
     r.pulseCooldown = Math.max(0, r.pulseCooldown - dt);
-    r.heading += axes.turn * 1.9 * dt * (r.speed >= -0.2 ? 1 : -1);
+    const targetSteerRate = axes.turn * 1.9 * (r.speed >= -0.2 ? 1 : -1);
+    r.steerRate += (targetSteerRate - r.steerRate) * (1 - Math.exp(-dt / 0.1));
+    r.heading += r.steerRate * dt;
     const targetSpeed = axes.forward * (axes.boost ? 20 : 14) * caps.roverSpeedScale;
     r.speed = THREE.MathUtils.lerp(r.speed, targetSpeed, dt * 4.5);
     r.x += -Math.sin(r.heading) * r.speed * dt;

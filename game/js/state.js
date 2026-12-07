@@ -32,6 +32,9 @@ export function createInitialState(seed = 7) {
       vz: 3.1,
       heading: Math.PI * 0.72,
       bank: 0,
+      turnRate: 0, // smoothed yaw rate (rad/s), eased toward input target
+      thrustLevel: 0, // smoothed throttle 0..1, spools up/down
+      thrustDir: 1, // latched thrust direction: 1 forward, -0.58 reverse
       thrusting: false,
       boosting: false,
       reverse: false,
@@ -46,6 +49,7 @@ export function createInitialState(seed = 7) {
       heading: Math.PI,
       speed: 0,
       steering: 0,
+      steerRate: 0, // smoothed rover yaw rate (rad/s)
       pulseCooldown: 0,
     },
 

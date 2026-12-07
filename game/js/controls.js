@@ -9,6 +9,9 @@ export class InputController {
     this.dragMoved = false;
     this.lastX = 0;
     this.lastY = 0;
+    // Smoothed drag deltas (exponential moving average); reset on each press.
+    this._smoothDx = 0;
+    this._smoothDy = 0;
 
     this._bindEvents();
   }
@@ -50,6 +53,8 @@ export class InputController {
       this.callbacks.onUserGesture?.();
       this.dragging = true;
       this.dragMoved = false;
+      this._smoothDx = 0;
+      this._smoothDy = 0;
       this.lastX = e.clientX;
       this.lastY = e.clientY;
     });
@@ -61,7 +66,12 @@ export class InputController {
       if (Math.hypot(dx, dy) > 4) this.dragMoved = true;
       this.lastX = e.clientX;
       this.lastY = e.clientY;
-      this.callbacks.onCameraDrag?.(dx, dy);
+      // Drop sub-pixel jitter, then smooth the raw deltas (EMA) so a shaky
+      // hand or a high-DPI mouse does not shake the camera frame to frame.
+      if (Math.hypot(dx, dy) < 1) return;
+      this._smoothDx = this._smoothDx * 0.6 + dx * 0.4;
+      this._smoothDy = this._smoothDy * 0.6 + dy * 0.4;
+      this.callbacks.onCameraDrag?.(this._smoothDx, this._smoothDy);
     });
 
     window.addEventListener('pointerup', (e) => {

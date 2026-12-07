@@ -27,6 +27,12 @@ export class OrbitalSceneController {
     this.camYaw = 0.58;
     this.camPitch = 0.5;
     this.camDistance = 40;
+    // Camera smoothing: drag/zoom write the TARGETs; the real angles ease
+    // toward them and the camera position lerps (no more snap-to-ship).
+    this.camYawTarget = this.camYaw;
+    this.camPitchTarget = this.camPitch;
+    this.camDistanceTarget = this.camDistance;
+    this._camPosSmooth = null;
 
     this.worldMeshes = new Map();
     this.pickables = [];
@@ -906,14 +912,17 @@ export class OrbitalSceneController {
     this.shipGroup.rotation.set(0, ship.heading, ship.bank);
     this.shipDish.rotation.y += dt * 1.4;
 
-    const thrustScale = ship.boosting ? 1.7 : ship.thrusting ? 1.18 : 0.42;
+    // Plume spools with the eased thrust level (same endpoints as before:
+    // idle 0.42 / thrust 1.18 / boost 1.70, opacity 0.34 / 0.74, flare 1.3 / 2.2 / 3.0).
+    const tl = ship.thrustLevel ?? (ship.thrusting ? 1 : 0);
+    const thrustScale = 0.42 + tl * (ship.boosting ? 1.28 : 0.76);
     const flicker = 0.92 + Math.sin(time * 38) * 0.12;
     for (const plume of this.plumes) {
       plume.scale.set(1, 1, thrustScale * flicker);
       const { outer, flare } = plume.userData;
       outer.material.color.set(ship.boosting ? '#ffcf66' : '#52f0e8');
-      outer.material.opacity = ship.thrusting || ship.boosting ? 0.74 : 0.34;
-      flare.scale.setScalar(ship.boosting ? 3.0 : ship.thrusting ? 2.2 : 1.3);
+      outer.material.opacity = 0.34 + tl * 0.4;
+      flare.scale.setScalar(1.3 + tl * (ship.boosting ? 1.7 : 0.9));
     }
 
     // Flight trail
@@ -962,11 +971,21 @@ export class OrbitalSceneController {
       }
     }
 
+    // Ease the real camera angles toward their targets (frame-rate independent).
+    const yawK = 1 - Math.exp(-dt / 0.09);
+    const distK = 1 - Math.exp(-dt / 0.12);
+    this.camYaw += (this.camYawTarget - this.camYaw) * yawK;
+    this.camPitch += (this.camPitchTarget - this.camPitch) * yawK;
+    this.camDistance += (this.camDistanceTarget - this.camDistance) * distK;
+
     const lookTarget = new THREE.Vector3(ship.x, 1.5, ship.z);
     const camX = ship.x + Math.sin(this.camYaw) * Math.cos(this.camPitch) * this.camDistance;
     const camY = Math.sin(this.camPitch) * this.camDistance + 3.2;
     const camZ = ship.z + Math.cos(this.camYaw) * Math.cos(this.camPitch) * this.camDistance;
-    this.camera.position.set(camX, camY, camZ);
+    // Follow-lerp: the camera glides to its slot instead of snapping to the ship.
+    if (!this._camPosSmooth) this._camPosSmooth = new THREE.Vector3(camX, camY, camZ);
+    this._camPosSmooth.lerp(new THREE.Vector3(camX, camY, camZ), 1 - Math.exp(-dt / 0.1));
+    this.camera.position.copy(this._camPosSmooth);
     this.camera.lookAt(lookTarget);
   }
 

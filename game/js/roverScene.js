@@ -36,6 +36,12 @@ export class RoverSceneController {
     this.camYaw = 0.25;
     this.camPitch = 0.32;
     this.camDistance = 16.5;
+    // Camera smoothing: drag/zoom write the TARGETs; the real angles ease
+    // toward them and the camera position lerps (same as orbital scene).
+    this.camYawTarget = this.camYaw;
+    this.camPitchTarget = this.camPitch;
+    this.camDistanceTarget = this.camDistance;
+    this._camPosSmooth = null;
   }
 
   loadWorld(world) {
@@ -575,12 +581,22 @@ export class RoverSceneController {
       }
     }
 
+    // Ease the real camera angles toward their targets (frame-rate independent).
+    const yawK = 1 - Math.exp(-dt / 0.09);
+    const distK = 1 - Math.exp(-dt / 0.12);
+    this.camYaw += (this.camYawTarget - this.camYaw) * yawK;
+    this.camPitch += (this.camPitchTarget - this.camPitch) * yawK;
+    this.camDistance += (this.camDistanceTarget - this.camDistance) * distK;
+
     const behindAngle = r.heading + this.camYaw;
     const camX = r.x + Math.sin(behindAngle) * Math.cos(this.camPitch) * this.camDistance;
     const camZ = r.z + Math.cos(behindAngle) * Math.cos(this.camPitch) * this.camDistance;
     const camGround = sampleTerrainHeight(camX, camZ, this.seedOffset);
     const camY = Math.max(camGround + 2.4, groundY + Math.sin(this.camPitch) * this.camDistance + 3.2);
-    this.camera.position.set(camX, camY, camZ);
+    // Follow-lerp: the camera glides to its slot instead of snapping to the rover.
+    if (!this._camPosSmooth) this._camPosSmooth = new THREE.Vector3(camX, camY, camZ);
+    this._camPosSmooth.lerp(new THREE.Vector3(camX, camY, camZ), 1 - Math.exp(-dt / 0.1));
+    this.camera.position.copy(this._camPosSmooth);
     this.camera.lookAt(r.x - Math.sin(r.heading) * 6, groundY + 2.4, r.z - Math.cos(r.heading) * 6);
   }
 }
